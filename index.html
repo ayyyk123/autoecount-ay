@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>아도라블 매출 자동화 v4.69</title>
+<title>아도라블 매출 자동화 v4.70</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /*!
@@ -3041,6 +3041,9 @@ function validateCashReceiptAmounts(tickets,expectedRows,receiptRows){
     const detailAmount=d?Math.round(Number(d.amount||0)):null;
     const expectedAmount=e?Math.round(Number(e.amount||0)):null;
     const receiptAmount=r?Math.round(Number(r.amount||0)):0;
+    // v4.70: 일별정산에만 남은 0원 장끼는 실매출/발급금액이 없어 검증 대상이 아니다.
+    // 단, 판매내역 또는 발급내역이 존재하면 기존 검증을 계속 적용한다.
+    if(e&&expectedAmount===0&&!d&&!r)continue;
     const reasons=[];
     if(!d)reasons.push('판매내역 장끼 없음');
     if(!e)reasons.push('일별정산 장끼 없음');
@@ -3068,10 +3071,22 @@ function validateCashReceiptAmounts(tickets,expectedRows,receiptRows){
     receiptTotal:Math.round(receiptTotal)
   };
 }
+// v4.70: 기존 저장작업에도 남아 있는 0원 전용 오탐을 정리한다.
+// 검증상 0원, 판매 장끼 없음, 발급행 없음 세 조건이 모두 충족되어야만 제외한다.
+function normalizeReceiptValidationV470(v){
+  if(!v||!Array.isArray(v.mismatches))return v;
+  const mismatches=v.mismatches.filter(x=>!(
+    x.expectedAmount!=null&&Number(x.expectedAmount)===0&&
+    x.detailAmount==null&&Number(x.receiptAmount||0)===0&&
+    String(x.reason||'').trim()==='판매내역 장끼 없음'
+  ));
+  if(mismatches.length===v.mismatches.length)return v;
+  return {...v,mismatches,ok:mismatches.length===0};
+}
 function assertCashReceiptValidation(){
   const rows=state.cashReceiptRows||[];
   if(!rows.length)return;
-  const v=state.receiptValidation;
+  const v=state.receiptValidation=normalizeReceiptValidationV470(state.receiptValidation);
   if(v&&v.ok===true)return;
   const details=(v?.mismatches||[]).slice(0,8).map(x=>{
     const src=x.expectedAmount==null?'-':Number(x.expectedAmount).toLocaleString('ko-KR')+'원';
@@ -3266,7 +3281,7 @@ async function applyBulkReceiptDate(){
 }
 window.applyBulkReceiptDate=applyBulkReceiptDate;
 function renderReceiptSummary(rows,warnings){
-  const sec=$('receiptSection'),box=$('receiptSummary'),rv=state.receiptValidation;
+  const sec=$('receiptSection'),box=$('receiptSummary'),rv=state.receiptValidation=normalizeReceiptValidationV470(state.receiptValidation);
   if(!rows.length && !warnings.length && !(rv?.mismatches?.length)){sec.classList.add('hidden');box.innerHTML='';return;}
   sec.classList.remove('hidden');
   const m=v=>Number(v||0).toLocaleString('ko-KR'),pending=rows.filter(r=>!currentReceiptConfirmations[r.id]?.confirmed).length,total=rows.reduce((s,r)=>s+r.total,0),rm=state.meta||{};
