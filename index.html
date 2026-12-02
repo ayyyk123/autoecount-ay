@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>아도라블 매출 자동화 v4.75</title>
+<title>아도라블 매출 자동화 v4.76</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /*!
@@ -787,7 +787,7 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
       </div>
     </div>
     <div class="headRight">
-      <div class="badge">v4.67 · 이 박스 엑셀 서식 고정 · 세금계산서 통합관리 전용 엑셀 저장 · 월요일 미수정리 최신입금일/판매반영 순서 보정 · 반품 전액 다음판매 상계 선택</div>
+      <div class="badge"><span id="appVersionLabel">v4.76</span> · 이 박스 엑셀 서식 고정 · 세금계산서 통합관리 전용 엑셀 저장 · 월요일 미수정리 최신입금일/판매반영 순서 보정 · 반품 전액 다음판매 상계 선택</div>
       <div id="autosaveStatus" class="autosaveStatus">최근 자동저장 확인 중…</div>
       <div id="firebaseSyncStatus" class="firebaseSyncStatus">Firebase 연결 대기</div>
       <div class="dataSafetyActions">
@@ -15099,6 +15099,14 @@ setupCompareFileSelectionStatus();
 renderMonthlySalesCompareHistory();
 renderJobList();
 renderAllDraftFiles(); restoreDraftFiles().finally(initFirebase);
+</script>
+<script>
+/* 화면 우측 버전은 페이지 제목을 기준으로 표시해 두 곳의 버전이 어긋나지 않게 한다. */
+(() => {
+  const label = document.getElementById('appVersionLabel');
+  const match = document.title.match(/v\d+(?:\.\d+)*/i);
+  if (label && match) label.textContent = match[0];
+})();
 </script>
 </body>
 </html>
