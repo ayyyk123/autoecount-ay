@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>아도라블 매출 자동화 v4.76</title>
+<title>아도라블 매출 자동화 v4.77</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /*!
@@ -760,6 +760,31 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td b,
 tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .small,
 tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td label,
 tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb !important;}
+
+/* v4.77 헤더: 버전 변경사항 접기·펼치기 + 좁은 화면 제목 줄바꿈 방지 */
+.head{flex-wrap:wrap;min-width:0}
+.headMain{flex:0 0 auto;max-width:100%;min-width:0}
+.headTitleRow{flex-wrap:nowrap;max-width:100%;min-width:0}
+.headTitleRow h1{white-space:nowrap;word-break:keep-all;overflow-wrap:normal;flex:0 1 auto;font-size:clamp(18px,2.2vw,28px)}
+.headTitleRow .noticeWrap{flex:0 0 auto}
+.headRight{flex:1 1 490px;min-width:0;max-width:100%}
+.versionDisclosure{position:relative;max-width:100%;align-self:flex-end;color:#3730a3;font-size:12px}
+.versionSummary{display:inline-flex;align-items:center;justify-content:center;gap:7px;background:#eef2ff;color:#3730a3;border-radius:999px;padding:6px 12px;font-size:12px;font-weight:600;line-height:1.25;white-space:nowrap;cursor:pointer;list-style:none;user-select:none}
+.versionSummary::-webkit-details-marker{display:none}
+.versionSummary:hover{background:#e0e7ff}
+.versionSummary:focus-visible{outline:2px solid #4f46e5;outline-offset:2px}
+.versionCaret{display:inline-block;font-size:11px;transition:transform .15s ease}
+.versionDisclosure[open] .versionCaret{transform:rotate(180deg)}
+.versionDisclosure:not([open]) .versionChanges{display:none}
+.versionChanges{position:absolute;right:0;top:calc(100% + 6px);z-index:45;width:max-content;max-width:min(500px,calc(100vw - 30px));box-sizing:border-box;white-space:normal;overflow-wrap:break-word;background:#fff;border:1px solid #cbd5e1;border-radius:10px;padding:10px 12px;color:#475569;font-size:11px;font-weight:400;line-height:1.6;box-shadow:0 8px 28px rgba(15,23,42,.12)}
+@media(max-width:850px){
+  .headMain{flex:0 0 auto;width:100%;max-width:100%}
+  .headRight{flex:0 1 auto;width:100%;max-width:100%;align-items:flex-start}
+  .versionDisclosure{align-self:flex-start}
+  .versionChanges{left:0;right:auto}
+}
+@media(max-width:480px){.headTitleRow h1{font-size:18px}.headTitleRow{gap:4px}}
+
 </style>
 </head>
 <body>
@@ -787,7 +812,10 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
       </div>
     </div>
     <div class="headRight">
-      <div class="badge"><span id="appVersionLabel">v4.76</span> · 이 박스 엑셀 서식 고정 · 세금계산서 통합관리 전용 엑셀 저장 · 월요일 미수정리 최신입금일/판매반영 순서 보정 · 반품 전액 다음판매 상계 선택</div>
+      <details class="versionDisclosure" id="appVersionDisclosure">
+        <summary class="versionSummary" title="버전 변경사항 펼치기"><span id="appVersionLabel">v4.77</span><span class="versionCaret" aria-hidden="true">▾</span></summary>
+        <div class="versionChanges">이 박스 엑셀 서식 고정 · 세금계산서 통합관리 전용 엑셀 저장 · 월요일 미수정리 최신입금일/판매반영 순서 보정 · 반품 전액 다음판매 상계 선택</div>
+      </details>
       <div id="autosaveStatus" class="autosaveStatus">최근 자동저장 확인 중…</div>
       <div id="firebaseSyncStatus" class="firebaseSyncStatus">Firebase 연결 대기</div>
       <div class="dataSafetyActions">
