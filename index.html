@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>아도라블 매출 자동화 v4.71</title>
+<title>아도라블 매출 자동화 v4.74</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /*!
@@ -294,6 +294,17 @@ window.CASH_RECEIPT_TEMPLATE_B64 = "0M8R4KGxGuEAAAAAAAAAAAAAAAAAAAAAPgADAP7/CQAG
   .cancelMissing{display:inline-block;color:#991b1b;font-weight:800;background:#fee2e2;border-radius:7px;padding:3px 7px}.offsetPair{line-height:1.55}
   .ledgerAction{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
   .ledgerAction input{max-width:155px}
+  /* v4.72: 일반거래처 발급목록 상태/동작 한 줄 표시 (다른 버튼에는 영향 없음) */
+  .generalIssueDay{overflow-x:auto}
+  .generalIssueDay table{min-width:950px}
+  .generalIssueDay th:first-child,.generalIssueDay td:first-child{min-width:280px;width:280px}
+  .generalIssueDay td{padding-top:5px;padding-bottom:5px;vertical-align:middle}
+  .generalIssueStatusLine{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;min-height:25px}
+  .generalIssueStatusLine .statusPill{flex:none;font-size:10px;font-weight:600;padding:3px 6px}
+  .generalIssueStatusLine .generalIssueNote{font-size:10px;color:#64748b;font-weight:400;white-space:nowrap}
+  .generalIssueStatusLine .ledgerAction{display:inline-flex;align-items:center;flex-wrap:nowrap;gap:4px;margin:0}
+  .generalIssueStatusLine .ledgerAction .btn{padding:4px 6px;min-height:24px;border-radius:5px;font-size:10px;line-height:1.15;font-weight:500;white-space:nowrap}
+
   .compareFilters{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}.filterBtn.active{background:#111827;color:#fff}
   .compareSummary{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
   .cashCloseEquation{font-size:17px;font-weight:900;text-align:center;padding:14px;border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0;margin:10px 0}
@@ -774,7 +785,7 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
       <div class="dataSafetyActions">
         <button id="saveLatestDataBtn" class="btn" type="button">최신자료 저장</button>
         <button id="downloadBackupDataBtn" class="btn light" type="button">백업 데이터 다운로드</button>
-        <label class="btn light dataSafetyRestoreLabel">백업파일 복원<input id="restoreBackupDataFile" type="file" accept=".json,application/json"></label>
+        <label class="btn light dataSafetyRestoreLabel">백업파일 복원<input id="restoreBackupDataFile" type="file" accept=".zip,.json,application/zip,application/json"></label>
         <button id="restoreLatestSnapshotBtn" class="btn light" type="button">최근 저장본 복원</button>
       </div>
       <div id="dataSafetyStatus" class="dataSafetyStatus">수동 저장본 확인 중…</div>
@@ -2328,14 +2339,126 @@ function downloadTextFile(text,fileName,type='application/json'){
   a.href=url;a.download=fileName;document.body.appendChild(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1500);
 }
-async function downloadOperationalBackup(){
+// v4.74: 운영데이터를 컬렉션별 소량의 JSON 조각으로 백업합니다.
+// 전체 데이터를 거대한 JSON 문자열로 합치는 방식은 대용량에서 Invalid string length가 발생할 수 있습니다.
+// 백업 다운로드 경로는 Firestore 읽기 전용입니다. 기존 데이터/설정에는 쓰지 않습니다.
+const OPERATIONAL_BACKUP_ZIP_SCHEMA=2;
+const OPERATIONAL_BACKUP_PAGE_DOCS=12;
+async function downloadOperationalBackup(reason='백업 데이터 다운로드'){
   if(!user)throw new Error('로그인이 필요합니다.');
-  setDataSafetyStatus('백업파일 만드는 중…');
-  const pkg=await collectOperationalBackupPackage('백업 데이터 다운로드');
-  const d=new Date(pkg.createdAtMs);
-  const stamp=`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}_${String(d.getHours()).padStart(2,'0')}${String(d.getMinutes()).padStart(2,'0')}`;
-  downloadTextFile(JSON.stringify(pkg,null,2),`매출자동화_운영데이터백업_${stamp}.json`);
-  setDataSafetyStatus(`✓ 백업 다운로드 완료 · ${formatMasterUpdateTime(pkg.createdAtMs)} · ${backupSummaryText(pkg)}`,'saved');
+  if(typeof JSZip==='undefined')throw new Error('ZIP 백업 모듈을 찾지 못했습니다. 페이지를 새로고침해 주세요.');
+  setDataSafetyStatus('운영데이터 ZIP 백업 준비 중…');
+  const zip=new JSZip();
+  const d=new Date(),stamp=`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}_${String(d.getHours()).padStart(2,'0')}${String(d.getMinutes()).padStart(2,'0')}`;
+  const manifest={schemaVersion:OPERATIONAL_BACKUP_ZIP_SCHEMA,app:'autoecount-ay',format:'operational-backup-zip',appVersion:'v4.74',createdAtIso:d.toISOString(),createdAtMs:d.getTime(),reason,collections:{},counts:{},parts:[],localStorage:{},notes:{scope:'기존 백업 범위의 운영데이터',excluded:'매출변환 작업 원본 파일 및 기존 운영백업 범위 밖 데이터'}};
+  for(const key of OPERATIONAL_BACKUP_LOCAL_KEYS){
+    try{const v=localStorage.getItem(key);if(v!==null)manifest.localStorage[key]=v}catch(e){}
+  }
+  let partTotal=0;
+  for(let i=0;i<OPERATIONAL_BACKUP_COLLECTIONS.length;i++){
+    const name=OPERATIONAL_BACKUP_COLLECTIONS[i];
+    let count=0,partIndex=0,lastDoc=null;
+    manifest.collections[name]=[];
+    for(;;){
+      // 문서 ID 순서의 페이지네이션: 저장 범위를 한번에 JS 배열로 만들지 않습니다.
+      let query=userCol(name).orderBy(firebase.firestore.FieldPath.documentId()).limit(OPERATIONAL_BACKUP_PAGE_DOCS);
+      if(lastDoc)query=query.startAfter(lastDoc);
+      const snap=await query.get();
+      if(snap.empty)break;
+      const rows=snap.docs.filter(x=>!(name==='settings'&&x.id==='latestDataSave')).map(x=>({id:x.id,data:backupSerializeValue(x.data()||{})}));
+      if(rows.length){
+        const json=JSON.stringify(rows),file=`collections/${name}/part_${String(partIndex).padStart(5,'0')}.json`;
+        const sha256=await sha256Text(json);
+        zip.file(file,json,{binary:false,compression:'DEFLATE'});
+        manifest.parts.push({collection:name,file,count:rows.length,sha256});
+        manifest.collections[name].push(file);
+        count+=rows.length;partIndex++;partTotal++;
+      }
+      lastDoc=snap.docs[snap.docs.length-1];
+      setDataSafetyStatus(`백업 데이터 읽는 중… ${i+1}/${OPERATIONAL_BACKUP_COLLECTIONS.length} · ${name} ${count.toLocaleString()}건`);
+      if(snap.size<OPERATIONAL_BACKUP_PAGE_DOCS)break;
+    }
+    manifest.counts[name]=count;
+  }
+  zip.file('manifest.json',JSON.stringify(manifest));
+  setDataSafetyStatus(`ZIP 압축 중… ${partTotal.toLocaleString()}개 조각 · 원본 데이터 변경 없음`);
+  const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:3},streamFiles:true});
+  const url=URL.createObjectURL(blob),a=document.createElement('a');
+  a.href=url;a.download=`매출자동화_운영데이터백업_${stamp}.zip`;
+  document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),60000);
+  setDataSafetyStatus(`✓ 백업 ZIP 생성 완료 · ${stamp} · ${partTotal.toLocaleString()}개 조각 · ${backupSummaryText(manifest)} · 다운로드 폴더에서 파일을 확인해 주세요.`,'saved');
+  return manifest;
+}
+
+// 복원할 때는 모든 ZIP 조각/개수/해시를 미리 검사하여 손상된 백업으로 덮어쓰지 않습니다.
+async function restoreOperationalBackupArchive(file){
+  if(!user)throw new Error('로그인이 필요합니다.');
+  if(typeof JSZip==='undefined')throw new Error('ZIP 모듈을 찾지 못했습니다.');
+  setDataSafetyStatus('ZIP 백업파일 무결성 검증 중…');
+  const zip=await JSZip.loadAsync(file,{checkCRC32:true});
+  const manifestFile=zip.file('manifest.json');
+  if(!manifestFile)throw new Error('ZIP 백업에 manifest.json이 없습니다.');
+  const manifest=JSON.parse(await manifestFile.async('string'));
+  if(manifest.app!=='autoecount-ay'||Number(manifest.schemaVersion)!==OPERATIONAL_BACKUP_ZIP_SCHEMA||manifest.format!=='operational-backup-zip')throw new Error('지원하지 않는 ZIP 백업 형식입니다.');
+  const allowed=new Set(OPERATIONAL_BACKUP_COLLECTIONS),parts=manifest.parts||[],validated=new Map();
+  if(!Array.isArray(parts)||!manifest.collections||!manifest.counts)throw new Error('ZIP 백업 구성 정보가 없습니다.');
+  for(const name of OPERATIONAL_BACKUP_COLLECTIONS)validated.set(name,[]);
+  const seenPaths=new Set();
+  for(let i=0;i<parts.length;i++){
+    const part=parts[i];
+    if(!part||!allowed.has(part.collection)||typeof part.file!=='string'||!/^collections\/[A-Za-z0-9]+\/part_[0-9]{5}\.json$/.test(part.file)||!part.file.startsWith(`collections/${part.collection}/`)||seenPaths.has(part.file)||!manifest.collections[part.collection]?.includes(part.file))throw new Error('ZIP 백업 조각 목록이 올바르지 않습니다.');
+    seenPaths.add(part.file);
+    const entry=zip.file(part.file);
+    if(!entry)throw new Error('백업 조각이 누락되었습니다: '+part.file);
+    const json=await entry.async('string');
+    if((await sha256Text(json))!==part.sha256)throw new Error('백업 조각 손상/해시 불일치: '+part.file);
+    const rows=JSON.parse(json);
+    if(!Array.isArray(rows)||rows.length!==part.count||rows.some(r=>!r||typeof r.id!=='string'||!r.data||typeof r.data!=='object'))throw new Error('백업 데이터 형식이 올바르지 않습니다: '+part.file);
+    validated.get(part.collection).push(part.file);
+    setDataSafetyStatus(`ZIP 백업 검사 중… ${i+1}/${parts.length}개 조각`);
+  }
+  for(const name of OPERATIONAL_BACKUP_COLLECTIONS){
+    const expected=manifest.collections[name];
+    const listed=validated.get(name);
+    if(!Array.isArray(expected)||expected.length!==listed.length||expected.some(p=>!listed.includes(p)))throw new Error(`${name} 백업 조각이 누락되었습니다.`);
+    let count=0;for(const part of parts)if(part.collection===name)count+=Number(part.count||0);
+    if(count!==Number(manifest.counts[name]))throw new Error(`${name} 백업 건수가 일치하지 않습니다.`);
+  }
+  const when=new Date(Number(manifest.createdAtMs||0)),whenText=Number.isNaN(when.getTime())?'알 수 없음':when.toLocaleString('ko-KR');
+  if(!confirm(`${file.name}을 복원할까요?\n백업 시각: ${whenText}\n${backupSummaryText(manifest)}\n\n복원하면 현재 운영데이터가 백업 시점으로 변경됩니다. 먼저 복원 직전 현재 상태를 ZIP으로 내려받습니다.`))return false;
+  if(prompt('복원을 진행하려면 정확히 "복원"이라고 입력해 주세요.')!=='복원')return false;
+  // 사용자가 파일이 저장되었음을 재확인하기 전까지는 기존 Firebase를 변경하지 않습니다.
+  await downloadOperationalBackup('ZIP 복원 직전 자동 백업');
+  if(!confirm('복원 직전 백업 ZIP이 실제 다운로드 폴더에 저장되었나요? 파일을 확인하지 않았다면 "취소"를 선택하세요.'))return false;
+  setDataSafetyStatus('백업파일을 Firebase에 복원하는 중…');
+  for(const name of OPERATIONAL_BACKUP_COLLECTIONS){
+    const keep=new Set();
+    for(const partPath of manifest.collections[name]){
+      const rows=JSON.parse(await zip.file(partPath).async('string'));
+      for(const r of rows)keep.add(r.id);
+    }
+    const col=userCol(name),existing=await col.get(),preserve=new Set(name==='settings'?['latestDataSave']:[]);
+    const deletes=existing.docs.filter(d=>!preserve.has(d.id)&&!keep.has(d.id));
+    for(let p=0;p<deletes.length;p+=200){const batch=db.batch();for(const d of deletes.slice(p,p+200))batch.delete(d.ref);await batch.commit()}
+    for(const partPath of manifest.collections[name]){
+      const rows=JSON.parse(await zip.file(partPath).async('string'));
+      for(let p=0;p<rows.length;p+=200){
+        const batch=db.batch();
+        for(const r of rows.slice(p,p+200)){
+          if(name==='settings'&&r.id==='latestDataSave')continue;
+          batch.set(col.doc(r.id),backupDeserializeValue(r.data));
+        }
+        await batch.commit();
+      }
+    }
+  }
+  for(const key of OPERATIONAL_BACKUP_LOCAL_KEYS){
+    try{if(Object.prototype.hasOwnProperty.call(manifest.localStorage||{},key))localStorage.setItem(key,String(manifest.localStorage[key]))}catch(e){}
+  }
+  await loadCloudData();await loadLatestDataSaveStatus();
+  setDataSafetyStatus(`✓ ZIP 복원 완료 · 백업시각 ${whenText}`,'saved');
+  return true;
 }
 async function loadSnapshotPackage(snapshotId){
   if(!snapshotId)throw new Error('저장본 ID가 없습니다.');
@@ -2396,7 +2519,8 @@ async function restoreOperationalBackupPackage(pkg,sourceLabel='백업파일'){
   return true;
 }
 async function restoreOperationalBackupFile(file){
-  if(!file)throw new Error('복원할 JSON 백업파일을 선택해 주세요.');
+  if(!file)throw new Error('복원할 ZIP 또는 JSON 백업파일을 선택해 주세요.');
+  if(/\.zip$/i.test(file.name||''))return restoreOperationalBackupArchive(file);
   let pkg;
   try{pkg=JSON.parse(await file.text())}
   catch(e){throw new Error('백업 JSON 파일을 읽을 수 없습니다.')}
@@ -4690,7 +4814,21 @@ async function createGeneralSettlements(opts={}){
   }
   return {created,replaced,canonicalized,issue:issueCount,cancel:cancelCount,offset:offsetCount,saleOffset:saleOffsetCount};
 }
-function pendingGeneralIssues(){return (generalActions||[]).filter(a=>a.type==='issue'&&a.status==='pending'&&(a.entryIds||[]).length===1)}
+// v4.73: 홈택스 발급파일과 화면 발급목록의 동일한 정렬 기준
+// 판매일(오래된 순) → 장끼 No.(작은 순) → 생성시점 → 고유 ID
+// 같은 장끼의 정렬키를 재사용해 엑셀 출력/화면 렌더링 대량 정렬 속도를 유지한다.
+const generalIssueOrderCache=new WeakMap();
+function generalIssueSortKey(a){
+  if(generalIssueOrderCache.has(a))return generalIssueOrderCache.get(a);
+  const entry=generalActionEntries(a)[0]||{};
+  const key={date:String(entry.date||a.saleDate||'99999999'),no:Number(entry.no??a.saleNo??0)};
+  generalIssueOrderCache.set(a,key);return key;
+}
+function compareGeneralIssueAction(a,b){
+  const ak=generalIssueSortKey(a),bk=generalIssueSortKey(b);
+  return ak.date.localeCompare(bk.date)||ak.no-bk.no||Number(a.createdAtMs||0)-Number(b.createdAtMs||0)||String(a.id||'').localeCompare(String(b.id||''));
+}
+function pendingGeneralIssues(){return (generalActions||[]).filter(a=>a.type==='issue'&&a.status==='pending'&&(a.entryIds||[]).length===1).sort(compareGeneralIssueAction)}
 function hasGroupedPendingGeneralActions(){return (generalActions||[]).some(a=>(a.type==='issue'||a.type==='cancel')&&a.status==='pending'&&(a.entryIds||[]).length!==1)}
 async function downloadGeneralReceiptBatch(){try{if(hasGroupedPendingGeneralActions())throw new Error('구버전의 거래처별 합산 대기건이 남아 있습니다. 먼저 ‘판매건별 발급대상 생성’을 눌러 장끼 1건씩 다시 만들어 주세요.');const acts=pendingGeneralIssues();if(!acts.length)throw new Error('발급 대기 건이 없습니다.');const rows=acts.map(a=>{const tax=calcReceiptTax(Number(a.amount||0)),info=issueInfoForAction(a);return {id:a.id,total:a.amount,supply:tax.supply,tax:tax.tax,issueNumber:info.issueNumber,purpose:'0'}});XLSX.writeFile(receiptRowsToWorkbook(rows,r=>`AUTO:${r.id}`),'일반거래처_현금영수증_발급_자동완성.xlsx',{bookType:'xlsx'});}catch(e){showError(e)}}
 async function markOpeningProcessedForAction(a){
@@ -4987,7 +5125,7 @@ function renderGeneralLedger(){
   if(profiles){
     profiles.innerHTML=(generalCustomerSettings||[]).length?`<table><thead><tr><th>거래처</th><th>발급방식</th><th>발급수단번호</th><th></th></tr></thead><tbody>${[...(generalCustomerSettings||[])].sort((a,b)=>String(a.cust||'').localeCompare(String(b.cust||''))).map(x=>`<tr><td>${esc(x.cust||'')}${x.custCode?`<br><span class="small">코드 ${esc(x.custCode)}</span>`:''}</td><td>${x.issueMethod==='mobile'?'휴대폰번호':'자진발급'}</td><td>${x.issueMethod==='mobile'?esc(x.phone||''):'010-000-1234'}</td><td><button class="btn light" onclick="editGeneralReceiptProfile('${x.id}')">수정</button> <button class="btn light" onclick="deleteGeneralReceiptProfile('${x.id}')">삭제</button></td></tr>`).join('')}</tbody></table>`:'<span class="small">별도 저장된 거래처 없음 · 기본은 자진발급(010-000-1234)</span>';
   }
-  const acts=[...(generalActions||[])].sort((a,b)=>{const ar=generalActionEntries(a)[0]||{},br=generalActionEntries(b)[0]||{};return String(ar.date||a.saleDate||'').localeCompare(String(br.date||b.saleDate||''))||Number(ar.no||a.saleNo||0)-Number(br.no||b.saleNo||0)||Number(a.createdAtMs||0)-Number(b.createdAtMs||0)});
+  const acts=[...(generalActions||[])].sort(compareGeneralIssueAction);
   const issueActs=acts.filter(a=>a.type==='issue');
   const offsetActs=acts.filter(a=>a.type==='offset'||a.type==='saleOffset'||a.type==='returnCarry');
   const cancelActs=acts.filter(a=>a.type==='cancel');
@@ -4998,13 +5136,13 @@ function renderGeneralLedger(){
     const carryNote=Number(a.openingDeltaApplied||0)!==0?`<div class="small" style="margin-top:4px">이월잔액 ${Number(a.openingBalanceBefore||0).toLocaleString()}원 → ${Number(a.openingBalanceAfter||0).toLocaleString()}원 · ${Math.abs(Number(a.openingDeltaApplied||0)).toLocaleString()}원 상계${Number(a.grossAmount||0)>Number(a.amount||0)?` · 판매 ${Number(a.grossAmount||0).toLocaleString()}원 중 ${Number(a.amount||0).toLocaleString()}원만 발급`:''}</div>`:'';
     const st=a.status==='issued'?'<span class="statusPill ok">발급완료</span>':a.status==='issue_requested'?'<span class="statusPill warn">결과 확인 대기</span>':grouped?'<span class="statusPill bad">재생성필요</span>':'<span class="statusPill warn">발급 대기</span>';
     const action=a.status==='issued'
-      ?(a.manual?`<div class="small" style="margin-top:5px">수기등록</div><div class="ledgerAction" style="margin-top:5px"><button class="btn light" onclick="deleteManualGeneralIssue('${a.id}')">수기등록 삭제</button></div>`:'')
+      ?(a.manual?`<span class="generalIssueNote">수기등록</span><div class="ledgerAction"><button class="btn light" title="수기등록 기록 삭제" onclick="deleteManualGeneralIssue('${a.id}')">등록삭제</button></div>`:'')
       :a.status==='issue_requested'
-        ?`<div class="small" style="margin-top:5px"><b>${esc(a.requestDate?formatDisplayDate(a.requestDate):'-')} 발급요청 완료</b><br>익일 결과 확인 대기</div><div class="ledgerAction" style="margin-top:5px"><button class="btn light" onclick="revertGeneralRequest('${a.id}')">요청표시 취소</button></div>`
+        ?`<span class="generalIssueNote" title="${esc(a.requestDate?formatDisplayDate(a.requestDate):'-')} 발급요청 완료 · 익일 결과 확인 대기">${esc(a.requestDate?formatDisplayDate(a.requestDate):'-')} 요청</span><div class="ledgerAction"><button class="btn light" title="발급요청 완료 표시 취소" onclick="revertGeneralRequest('${a.id}')">요청취소</button></div>`
         :grouped
-          ?'<div class="small" style="margin-top:5px">판매건별 발급대상 생성을 다시 눌러주세요.</div>'
-          :`<div class="ledgerAction" style="margin-top:5px"><button class="btn light" onclick="requestGeneralIssue('${a.id}')">오늘 발급요청 완료</button><button class="btn light" onclick="undoGeneralAction('${a.id}')">대상취소</button></div>`;
-    return `<tr><td>${st}${action}</td><td>${esc(saleDate?formatDisplayDate(saleDate):'-')}</td><td>${esc(a.cust||'')}${a.custCode?`<br><span class="small">코드 ${esc(a.custCode)}</span>`:''}</td><td>${saleNo?`No.${Number(saleNo)}`:'-'}</td><td class="amount"><b>${generalIssuedAmount(a).toLocaleString()}원</b>${carryNote}</td><td>${methodText}</td><td><b>${esc(memo)}</b></td></tr>`;
+          ?'<span class="generalIssueNote" title="판매건별 발급대상 생성을 다시 눌러주세요.">발급대상 재생성 필요</span>'
+          :`<div class="ledgerAction"><button class="btn light" title="오늘 발급요청 완료" onclick="requestGeneralIssue('${a.id}')">발급요청 완료</button><button class="btn light" onclick="undoGeneralAction('${a.id}')">대상취소</button></div>`;
+    return `<tr><td><div class="generalIssueStatusLine">${st}${action}</div></td><td>${esc(saleDate?formatDisplayDate(saleDate):'-')}</td><td>${esc(a.cust||'')}${a.custCode?`<br><span class="small">코드 ${esc(a.custCode)}</span>`:''}</td><td>${saleNo?`No.${Number(saleNo)}`:'-'}</td><td class="amount"><b>${generalIssuedAmount(a).toLocaleString()}원</b>${carryNote}</td><td>${methodText}</td><td><b>${esc(memo)}</b></td></tr>`;
   }
   function generalIssueSaleDate(a){const entry=generalActionEntries(a)[0]||{};return String(entry.date||a.saleDate||'날짜미확인')}
   window.setAllGeneralIssueDays=function(open){
@@ -5012,10 +5150,15 @@ function renderGeneralLedger(){
     generalIssueOpenDaysState=new Set();
     els.forEach(el=>{el.open=!!open;if(open)generalIssueOpenDaysState.add(String(el.dataset.issueDay||''))});
   };
-  const issueLimited=issueActs.slice(-500),issueGroups=new Map();
+  // 대기/결과확인 대기는 오래된 건도 빠짐없이 보이게 하고, 완료건은 최근 500건만 표시한다.
+  const issueLimited=issueActs.filter(a=>a.status==='pending'||a.status==='issue_requested');
+  const seenIssueIds=new Set(issueLimited.map(a=>a.id));
+  for(const a of issueActs.slice(-500)){if(!seenIssueIds.has(a.id)){issueLimited.push(a);seenIssueIds.add(a.id)}}
+  issueLimited.sort(compareGeneralIssueAction);
+  const issueGroups=new Map();
   for(const a of issueLimited){const d=generalIssueSaleDate(a);if(!issueGroups.has(d))issueGroups.set(d,[]);issueGroups.get(d).push(a)}
-  const issueDays=[...issueGroups.keys()].sort((a,b)=>{if(a==='날짜미확인')return 1;if(b==='날짜미확인')return -1;return String(b).localeCompare(String(a))});
-  const todayIssueDay=activityLocalYmd(Date.now()),defaultIssueDay=issueGroups.has(todayIssueDay)?todayIssueDay:(issueDays[0]||'');
+  const issueDays=[...issueGroups.keys()].sort((a,b)=>{if(a==='날짜미확인')return 1;if(b==='날짜미확인')return -1;return String(a).localeCompare(String(b))});
+  const todayIssueDay=activityLocalYmd(Date.now()),defaultIssueDay=issueDays.find(d=>(issueGroups.get(d)||[]).some(a=>a.status==='pending'))||(issueGroups.has(todayIssueDay)?todayIssueDay:(issueDays[issueDays.length-1]||''));
   const issueGroupsHtml=issueDays.length?issueDays.map(d=>{const xs=issueGroups.get(d)||[];xs.sort((a,b)=>{const ae=generalActionEntries(a)[0]||{},be=generalActionEntries(b)[0]||{};return Number(ae.no||a.saleNo||0)-Number(be.no||b.saleNo||0)||Number(a.createdAtMs||0)-Number(b.createdAtMs||0)});const label=/^\d{8}$/.test(d)?activityDateLabel(d):d;const keepOpen=generalIssueOpenDaysState instanceof Set?generalIssueOpenDaysState.has(d):d===defaultIssueDay;return `<details class="generalIssueDay" data-issue-day="${esc(d)}" ${keepOpen?'open':''}><summary><span>${esc(label)}</span><span class="generalIssueDayCount">${xs.length.toLocaleString()}건</span></summary><table><thead><tr><th>상태</th><th>판매일</th><th>거래처</th><th>장끼 No.</th><th>발급금액</th><th>발급방식</th><th>적요</th></tr></thead><tbody>${xs.map(generalIssueRowHtml).join('')}</tbody></table></details>`}).join(''):'<div class="generalIssueEmpty">현재 발급대상 없음</div>';
 
   const offsetRows=offsetActs.length?offsetActs.slice(0,500).map(a=>{
@@ -5048,7 +5191,7 @@ function renderGeneralLedger(){
   const legacyRows=legacyActs.length?`<details style="margin-top:8px"><summary class="small">등록된 과거 승인건 ${legacyActs.length}건 보기</summary><div style="padding-top:6px">${legacyActs.map(a=>`<div class="small">${esc(a.cust||'')} · ${esc(a.issueDate?formatDisplayDate(a.issueDate):'-')} · 승인 ${esc(a.approvalNo||'')} · 남은 취소가능 ${remainingForApproval(a).toLocaleString()}원</div>`).join('')}</div></details>`:'';
 
   box.innerHTML=`<div class="generalActionPanels">
-    <div class="generalActionPanel"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h4 style="margin:0">현금영수증 발급 목록</h4><div class="generalIssueGroupActions"><button type="button" class="btn light" onclick="setAllGeneralIssueDays(true)">전체 펼치기</button><button type="button" class="btn light" onclick="setAllGeneralIssueDays(false)">전체 접기</button><button type="button" class="btn light" onclick="downloadGeneralIssueListExcel()">전체 정산목록 엑셀</button></div></div><div class="panelHint">실제로 홈택스에서 발급해야 하는 판매건만 날짜별로 묶어 표시합니다. 오늘 판매일이 있으면 오늘만 기본으로 펼치고, 오늘 내역이 없으면 가장 최근 판매일만 펼칩니다. 홈택스 발급 후에는 ‘오늘 발급요청 완료’를 눌러 결과확인 대기로 바꾸고, 익일 발급결과 엑셀로 최종 발급완료·적요를 확정합니다. <b>‘매출 추가입력 · 발급완료 등록’으로 직접 넣은 수기등록 건은 발급완료 행의 ‘수기등록 삭제’로 프로그램 기록만 삭제할 수 있습니다.</b> 판매·반품 상계건과 취소건은 여기 섞이지 않습니다.</div>${issueGroupsHtml}</div>
+    <div class="generalActionPanel"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h4 style="margin:0">현금영수증 발급 목록</h4><div class="generalIssueGroupActions"><button type="button" class="btn light" onclick="setAllGeneralIssueDays(true)">전체 펼치기</button><button type="button" class="btn light" onclick="setAllGeneralIssueDays(false)">전체 접기</button><button type="button" class="btn light" onclick="downloadGeneralIssueListExcel()">전체 정산목록 엑셀</button></div></div><div class="panelHint">실제로 홈택스에서 발급해야 하는 판매건만 날짜별로 묶어 표시합니다. 발급 대기가 남은 가장 오래된 판매일을 기본으로 펼칩니다. 목록은 발급 엑셀과 동일하게 판매일·장끼 No. 오름차순입니다. 홈택스 발급 후에는 ‘오늘 발급요청 완료’를 눌러 결과확인 대기로 바꾸고, 익일 발급결과 엑셀로 최종 발급완료·적요를 확정합니다. <b>‘매출 추가입력 · 발급완료 등록’으로 직접 넣은 수기등록 건은 발급완료 행의 ‘수기등록 삭제’로 프로그램 기록만 삭제할 수 있습니다.</b> 판매·반품 상계건과 취소건은 여기 섞이지 않습니다.</div>${issueGroupsHtml}</div>
     <div class="generalActionPanel offsetPanel"><h4>상계처리 목록</h4><div class="panelHint">이번 발행대상 기간 안에서 날짜가 달라도 같은 거래처의 판매·반품을 서로 상계한 내역과 이월잔액 상계를 보여줍니다. 이 목록은 현금영수증 발급·취소 대상이 아닙니다.</div><table><thead><tr><th>구분</th><th>날짜</th><th>거래처</th><th>연결 장끼</th><th>순금액</th><th>상계결과</th></tr></thead><tbody>${offsetRows}</tbody></table></div>
     <div class="generalActionPanel cancelPanel"><h4>반품 현금영수증 취소 확인</h4><div class="panelHint">이월잔액으로 상계되지 않은 마이너스 판매만 표시합니다. 프로그램이 기억한 과거 발행건이 있으면 취소할 발행일·승인번호·금액을 안내합니다. <b>과거 발행건이 없어도, 과거 발행건이 일부/전부 연결되어 있어도 ‘전체 반품잔액 이월’을 선택하면 기존 승인건은 취소하지 않고 반품금액 전액을 다음 판매와 자동 상계할 수 있습니다.</b> 홈택스에서 실제 취소할 경우에는 기존처럼 ‘오늘 취소요청 완료’를 사용하세요.</div><table><thead><tr><th>상태</th><th>반품일</th><th>거래처</th><th>장끼 No.</th><th>반품금액</th><th>취소할 과거 발행건</th><th>처리</th></tr></thead><tbody>${cancelRows}</tbody></table>${legacyRows}</div>
   </div>`;
