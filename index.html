@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>아도라블 매출 자동화 v4.74</title>
+<title>아도라블 매출 자동화 v4.75</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /*!
@@ -290,6 +290,14 @@ window.CASH_RECEIPT_TEMPLATE_B64 = "0M8R4KGxGuEAAAAAAAAAAAAAAAAAAAAAPgADAP7/CQAG
   .generalActionPanel.cancelPanel{border-color:#fed7aa;background:#fffdf9}.generalActionPanel.offsetPanel{border-color:#c7d2fe;background:#fdfdff}
   .generalActionPanel table{width:100%;border-collapse:collapse}.generalActionPanel th,.generalActionPanel td{padding:7px 8px;border-bottom:1px solid #eef2f7;text-align:left;vertical-align:top;white-space:nowrap}.generalActionPanel th{font-size:12px;color:#64748b;background:#f8fafc}.generalActionPanel td.amount{text-align:right;font-variant-numeric:tabular-nums}
   .generalIssueGroupActions{display:flex;gap:5px;align-items:center}.generalIssueGroupActions .btn{padding:5px 8px;font-size:10px}
+  /* v4.75: 발급 목록 월 → 판매일 두 단계 접기 · 최신 월/최신 일자 우선 */
+  .generalIssueMonth{border:1px solid #d9e2ed;border-radius:10px;background:#fff;margin:8px 0;overflow:hidden}
+  .generalIssueMonth>summary{cursor:pointer;padding:11px 12px;font-size:13px;font-weight:600;background:#eef3f8;display:flex;align-items:center;justify-content:space-between;gap:10px;user-select:none}
+  .generalIssueMonth>summary:hover{background:#e8eff8}
+  .generalIssueMonthCount{font-size:11px;font-weight:400;color:#64748b;white-space:nowrap}
+  .generalIssueMonthDays{padding:4px 10px 8px}
+  .generalIssueMonthDays .generalIssueDay{margin:6px 0}
+  .generalIssueMonthDays .generalIssueDay>summary{font-weight:500}
   .generalIssueDay{border:1px solid #e2e8f0;border-radius:9px;background:#fff;margin:8px 0;overflow:hidden}.generalIssueDay>summary{cursor:pointer;padding:9px 11px;font-weight:850;background:#f8fafc;display:flex;align-items:center;justify-content:space-between;gap:10px}.generalIssueDay>summary::-webkit-details-marker{margin-right:5px}.generalIssueDayCount{font-size:10px;color:#64748b;font-weight:800}.generalIssueDay table{margin:0;border:0}.generalIssueEmpty{padding:9px 2px;color:#64748b;font-size:11px}
   .cancelMissing{display:inline-block;color:#991b1b;font-weight:800;background:#fee2e2;border-radius:7px;padding:3px 7px}.offsetPair{line-height:1.55}
   .ledgerAction{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
@@ -1600,6 +1608,7 @@ let currentItemOneTimeExclusions={}; // v4.48: 현재 작업의 개별 품목행
 let generalActions=[],generalOpenings=[],generalTransactions=[],generalCustomerSettings=[],generalStartDate='20260907',hometaxPendingIssueMatches=[],hometaxLastImportStats=null;
 // v4.38: 현금영수증 발급목록 날짜 펼침 상태를 재렌더 후에도 유지
 let generalIssueOpenDaysState=null;
+let generalIssueOpenMonthsState=null;
 let activityLogs=[];
 let cashCloseState={purchase:null,collection:null,purchaseRows:[],purchaseBankRows:[],purchaseMiscRows:[],collectionRows:[],purchaseTotal:0,cashPurchaseTotal:0,miscCashTotal:0,bankPurchaseTotal:0,collectionTotal:0,cashFloatDelta:0,purchaseDates:[],bankAdjustments:[],history:[],historyLoaded:false,comboUnits:[{label:'단위 A',amount:30000,qty:0},{label:'단위 B',amount:200000,qty:0}]};
 let compareState={rows:[],loc:'all',mismatchOnly:true,mode:'',meta:{},specialOpen:false,manualExcluded:[],monthlyMerges:{}};
@@ -4828,7 +4837,13 @@ function compareGeneralIssueAction(a,b){
   const ak=generalIssueSortKey(a),bk=generalIssueSortKey(b);
   return ak.date.localeCompare(bk.date)||ak.no-bk.no||Number(a.createdAtMs||0)-Number(b.createdAtMs||0)||String(a.id||'').localeCompare(String(b.id||''));
 }
-function pendingGeneralIssues(){return (generalActions||[]).filter(a=>a.type==='issue'&&a.status==='pending'&&(a.entryIds||[]).length===1).sort(compareGeneralIssueAction)}
+// v4.75: 화면과 홈택스 발급 엑셀은 최근 판매일 순으로 통일한다.
+// 같은 판매일 안에서는 장끼 No. 오름차순을 유지한다.
+function compareGeneralIssueActionNewest(a,b){
+  const ak=generalIssueSortKey(a),bk=generalIssueSortKey(b);
+  return bk.date.localeCompare(ak.date)||ak.no-bk.no||Number(a.createdAtMs||0)-Number(b.createdAtMs||0)||String(a.id||'').localeCompare(String(b.id||''));
+}
+function pendingGeneralIssues(){return (generalActions||[]).filter(a=>a.type==='issue'&&a.status==='pending'&&(a.entryIds||[]).length===1).sort(compareGeneralIssueActionNewest)}
 function hasGroupedPendingGeneralActions(){return (generalActions||[]).some(a=>(a.type==='issue'||a.type==='cancel')&&a.status==='pending'&&(a.entryIds||[]).length!==1)}
 async function downloadGeneralReceiptBatch(){try{if(hasGroupedPendingGeneralActions())throw new Error('구버전의 거래처별 합산 대기건이 남아 있습니다. 먼저 ‘판매건별 발급대상 생성’을 눌러 장끼 1건씩 다시 만들어 주세요.');const acts=pendingGeneralIssues();if(!acts.length)throw new Error('발급 대기 건이 없습니다.');const rows=acts.map(a=>{const tax=calcReceiptTax(Number(a.amount||0)),info=issueInfoForAction(a);return {id:a.id,total:a.amount,supply:tax.supply,tax:tax.tax,issueNumber:info.issueNumber,purpose:'0'}});XLSX.writeFile(receiptRowsToWorkbook(rows,r=>`AUTO:${r.id}`),'일반거래처_현금영수증_발급_자동완성.xlsx',{bookType:'xlsx'});}catch(e){showError(e)}}
 async function markOpeningProcessedForAction(a){
@@ -5007,7 +5022,7 @@ function downloadGeneralIssueListExcel(){
       const ar=generalActionEntries(a)[0]||{},br=generalActionEntries(b)[0]||{};
       return String(ar.date||a.saleDate||'').localeCompare(String(br.date||b.saleDate||''))||Number(ar.no||a.saleNo||0)-Number(br.no||b.saleNo||0)||Number(a.createdAtMs||0)-Number(b.createdAtMs||0);
     });
-    const issueActs=acts.filter(a=>a.type==='issue');
+    const issueActs=acts.filter(a=>a.type==='issue').sort(compareGeneralIssueActionNewest);
     const offsetActs=acts.filter(a=>a.type==='offset'||a.type==='saleOffset'||a.type==='returnCarry');
     const cancelActs=acts.filter(a=>a.type==='cancel');
     if(!issueActs.length&&!offsetActs.length&&!cancelActs.length)throw new Error('현재 다운로드할 현금영수증 정산 목록이 없습니다.');
@@ -5110,6 +5125,10 @@ function renderGeneralLedger(){
   if(_existingIssueDays.length){
     generalIssueOpenDaysState=new Set(_existingIssueDays.filter(el=>el.open).map(el=>String(el.dataset.issueDay||'')));
   }
+  const _existingIssueMonths=[...box.querySelectorAll('details.generalIssueMonth[data-issue-month]')];
+  if(_existingIssueMonths.length){
+    generalIssueOpenMonthsState=new Set(_existingIssueMonths.filter(el=>el.open).map(el=>String(el.dataset.issueMonth||'')));
+  }
   const consumed=consumedGeneralIds(),rows=collectGeneralRows();
   const un=rows.filter(r=>!r.opening&&!consumed.has(r.id)&&Number(r.amount||0)!==0)
     .sort((a,b)=>String(a.date||'').localeCompare(String(b.date||''))||String(a.cust||'').localeCompare(String(b.cust||''))||Number(a.no||0)-Number(b.no||0));
@@ -5146,20 +5165,49 @@ function renderGeneralLedger(){
   }
   function generalIssueSaleDate(a){const entry=generalActionEntries(a)[0]||{};return String(entry.date||a.saleDate||'날짜미확인')}
   window.setAllGeneralIssueDays=function(open){
-    const els=[...document.querySelectorAll('#generalLedgerTable details.generalIssueDay[data-issue-day]')];
+    const root=document.getElementById('generalLedgerTable');if(!root)return;
+    const months=[...root.querySelectorAll('details.generalIssueMonth[data-issue-month]')];
+    const days=[...root.querySelectorAll('details.generalIssueDay[data-issue-day]')];
+    generalIssueOpenMonthsState=new Set();
     generalIssueOpenDaysState=new Set();
-    els.forEach(el=>{el.open=!!open;if(open)generalIssueOpenDaysState.add(String(el.dataset.issueDay||''))});
+    months.forEach(el=>{el.open=!!open;if(open)generalIssueOpenMonthsState.add(String(el.dataset.issueMonth||''))});
+    days.forEach(el=>{el.open=!!open;if(open)generalIssueOpenDaysState.add(String(el.dataset.issueDay||''))});
   };
   // 대기/결과확인 대기는 오래된 건도 빠짐없이 보이게 하고, 완료건은 최근 500건만 표시한다.
   const issueLimited=issueActs.filter(a=>a.status==='pending'||a.status==='issue_requested');
   const seenIssueIds=new Set(issueLimited.map(a=>a.id));
   for(const a of issueActs.slice(-500)){if(!seenIssueIds.has(a.id)){issueLimited.push(a);seenIssueIds.add(a.id)}}
-  issueLimited.sort(compareGeneralIssueAction);
+  issueLimited.sort(compareGeneralIssueActionNewest);
   const issueGroups=new Map();
   for(const a of issueLimited){const d=generalIssueSaleDate(a);if(!issueGroups.has(d))issueGroups.set(d,[]);issueGroups.get(d).push(a)}
-  const issueDays=[...issueGroups.keys()].sort((a,b)=>{if(a==='날짜미확인')return 1;if(b==='날짜미확인')return -1;return String(a).localeCompare(String(b))});
-  const todayIssueDay=activityLocalYmd(Date.now()),defaultIssueDay=issueDays.find(d=>(issueGroups.get(d)||[]).some(a=>a.status==='pending'))||(issueGroups.has(todayIssueDay)?todayIssueDay:(issueDays[issueDays.length-1]||''));
-  const issueGroupsHtml=issueDays.length?issueDays.map(d=>{const xs=issueGroups.get(d)||[];xs.sort((a,b)=>{const ae=generalActionEntries(a)[0]||{},be=generalActionEntries(b)[0]||{};return Number(ae.no||a.saleNo||0)-Number(be.no||b.saleNo||0)||Number(a.createdAtMs||0)-Number(b.createdAtMs||0)});const label=/^\d{8}$/.test(d)?activityDateLabel(d):d;const keepOpen=generalIssueOpenDaysState instanceof Set?generalIssueOpenDaysState.has(d):d===defaultIssueDay;return `<details class="generalIssueDay" data-issue-day="${esc(d)}" ${keepOpen?'open':''}><summary><span>${esc(label)}</span><span class="generalIssueDayCount">${xs.length.toLocaleString()}건</span></summary><table><thead><tr><th>상태</th><th>판매일</th><th>거래처</th><th>장끼 No.</th><th>발급금액</th><th>발급방식</th><th>적요</th></tr></thead><tbody>${xs.map(generalIssueRowHtml).join('')}</tbody></table></details>`}).join(''):'<div class="generalIssueEmpty">현재 발급대상 없음</div>';
+  // 날짜미확인 건은 마지막에 배치한다.
+  const issueDays=[...issueGroups.keys()].sort((a,b)=>{
+    if(a==='날짜미확인')return 1;if(b==='날짜미확인')return -1;
+    return String(b).localeCompare(String(a));
+  });
+  const issueMonths=new Map();
+  for(const d of issueDays){
+    const month=/^\d{8}$/.test(d)?d.slice(0,6):'날짜미확인';
+    if(!issueMonths.has(month))issueMonths.set(month,{days:[],total:0,pending:0});
+    const m=issueMonths.get(month),xs=issueGroups.get(d)||[];
+    m.days.push(d);m.total+=xs.length;m.pending+=xs.filter(x=>x.status==='pending').length;
+  }
+  const issueMonthKeys=[...issueMonths.keys()]; // issueDays가 최신순이므로 월도 최신순
+  const defaultIssueMonth=issueMonthKeys[0]||'';
+  const defaultIssueDay=issueDays[0]||'';
+  const renderIssueDay=d=>{
+    const xs=issueGroups.get(d)||[];
+    xs.sort((a,b)=>{const ae=generalActionEntries(a)[0]||{},be=generalActionEntries(b)[0]||{};return Number(ae.no??a.saleNo??0)-Number(be.no??b.saleNo??0)||Number(a.createdAtMs||0)-Number(b.createdAtMs||0)});
+    const label=/^\d{8}$/.test(d)?activityDateLabel(d):d;
+    const keepOpen=generalIssueOpenDaysState instanceof Set?generalIssueOpenDaysState.has(d):d===defaultIssueDay;
+    return `<details class="generalIssueDay" data-issue-day="${esc(d)}" ${keepOpen?'open':''}><summary><span>${esc(label)}</span><span class="generalIssueDayCount">${xs.length.toLocaleString()}건</span></summary><table><thead><tr><th>상태</th><th>판매일</th><th>거래처</th><th>장끼 No.</th><th>발급금액</th><th>발급방식</th><th>적요</th></tr></thead><tbody>${xs.map(generalIssueRowHtml).join('')}</tbody></table></details>`;
+  };
+  const issueGroupsHtml=issueMonthKeys.length?issueMonthKeys.map(month=>{
+    const info=issueMonths.get(month);
+    const label=/^\d{6}$/.test(month)?`${month.slice(0,4)}년 ${Number(month.slice(4,6))}월`:month;
+    const keepOpen=generalIssueOpenMonthsState instanceof Set?generalIssueOpenMonthsState.has(month):month===defaultIssueMonth;
+    return `<details class="generalIssueMonth" data-issue-month="${esc(month)}" ${keepOpen?'open':''}><summary><span>${esc(label)}</span><span class="generalIssueMonthCount">${info.total.toLocaleString()}건${info.pending?` · 발급 대기 ${info.pending.toLocaleString()}건`:''}</span></summary><div class="generalIssueMonthDays">${info.days.map(renderIssueDay).join('')}</div></details>`;
+  }).join(''):'<div class="generalIssueEmpty">현재 발급대상 없음</div>';
 
   const offsetRows=offsetActs.length?offsetActs.slice(0,500).map(a=>{
     const es=generalActionEntries(a),date=(es[0]?.date||a.saleDate||''),cust=a.cust||es[0]?.cust||'';
@@ -5191,11 +5239,18 @@ function renderGeneralLedger(){
   const legacyRows=legacyActs.length?`<details style="margin-top:8px"><summary class="small">등록된 과거 승인건 ${legacyActs.length}건 보기</summary><div style="padding-top:6px">${legacyActs.map(a=>`<div class="small">${esc(a.cust||'')} · ${esc(a.issueDate?formatDisplayDate(a.issueDate):'-')} · 승인 ${esc(a.approvalNo||'')} · 남은 취소가능 ${remainingForApproval(a).toLocaleString()}원</div>`).join('')}</div></details>`:'';
 
   box.innerHTML=`<div class="generalActionPanels">
-    <div class="generalActionPanel"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h4 style="margin:0">현금영수증 발급 목록</h4><div class="generalIssueGroupActions"><button type="button" class="btn light" onclick="setAllGeneralIssueDays(true)">전체 펼치기</button><button type="button" class="btn light" onclick="setAllGeneralIssueDays(false)">전체 접기</button><button type="button" class="btn light" onclick="downloadGeneralIssueListExcel()">전체 정산목록 엑셀</button></div></div><div class="panelHint">실제로 홈택스에서 발급해야 하는 판매건만 날짜별로 묶어 표시합니다. 발급 대기가 남은 가장 오래된 판매일을 기본으로 펼칩니다. 목록은 발급 엑셀과 동일하게 판매일·장끼 No. 오름차순입니다. 홈택스 발급 후에는 ‘오늘 발급요청 완료’를 눌러 결과확인 대기로 바꾸고, 익일 발급결과 엑셀로 최종 발급완료·적요를 확정합니다. <b>‘매출 추가입력 · 발급완료 등록’으로 직접 넣은 수기등록 건은 발급완료 행의 ‘수기등록 삭제’로 프로그램 기록만 삭제할 수 있습니다.</b> 판매·반품 상계건과 취소건은 여기 섞이지 않습니다.</div>${issueGroupsHtml}</div>
+    <div class="generalActionPanel"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h4 style="margin:0">현금영수증 발급 목록</h4><div class="generalIssueGroupActions"><button type="button" class="btn light" onclick="setAllGeneralIssueDays(true)">전체 펼치기</button><button type="button" class="btn light" onclick="setAllGeneralIssueDays(false)">전체 접기</button><button type="button" class="btn light" onclick="downloadGeneralIssueListExcel()">전체 정산목록 엑셀</button></div></div><div class="panelHint">발급 목록을 월별·판매일별로 접고 펼칠 수 있습니다. 최근 월과 최근 판매일이 위에 오며, 같은 날짜는 장끼 No. 작은 순서입니다. 발급 엑셀도 같은 순서로 저장됩니다. 처음에는 가장 최근 월·날짜가 펼쳐집니다. 홈택스 발급 후에는 ‘오늘 발급요청 완료’를 눌러 결과확인 대기로 바꾸고, 익일 발급결과 엑셀로 최종 발급완료·적요를 확정합니다. <b>‘매출 추가입력 · 발급완료 등록’으로 직접 넣은 수기등록 건은 발급완료 행의 ‘수기등록 삭제’로 프로그램 기록만 삭제할 수 있습니다.</b> 판매·반품 상계건과 취소건은 여기 섞이지 않습니다.</div>${issueGroupsHtml}</div>
     <div class="generalActionPanel offsetPanel"><h4>상계처리 목록</h4><div class="panelHint">이번 발행대상 기간 안에서 날짜가 달라도 같은 거래처의 판매·반품을 서로 상계한 내역과 이월잔액 상계를 보여줍니다. 이 목록은 현금영수증 발급·취소 대상이 아닙니다.</div><table><thead><tr><th>구분</th><th>날짜</th><th>거래처</th><th>연결 장끼</th><th>순금액</th><th>상계결과</th></tr></thead><tbody>${offsetRows}</tbody></table></div>
     <div class="generalActionPanel cancelPanel"><h4>반품 현금영수증 취소 확인</h4><div class="panelHint">이월잔액으로 상계되지 않은 마이너스 판매만 표시합니다. 프로그램이 기억한 과거 발행건이 있으면 취소할 발행일·승인번호·금액을 안내합니다. <b>과거 발행건이 없어도, 과거 발행건이 일부/전부 연결되어 있어도 ‘전체 반품잔액 이월’을 선택하면 기존 승인건은 취소하지 않고 반품금액 전액을 다음 판매와 자동 상계할 수 있습니다.</b> 홈택스에서 실제 취소할 경우에는 기존처럼 ‘오늘 취소요청 완료’를 사용하세요.</div><table><thead><tr><th>상태</th><th>반품일</th><th>거래처</th><th>장끼 No.</th><th>반품금액</th><th>취소할 과거 발행건</th><th>처리</th></tr></thead><tbody>${cancelRows}</tbody></table>${legacyRows}</div>
   </div>`;
-  // 사용자가 날짜 제목을 직접 펼치거나 접은 상태도 다음 재렌더까지 기억한다.
+  // 월/날짜 각각의 펼침 상태를 유지한다. Firebase 발급작업 저장 로직과 무관하다.
+  box.querySelectorAll('details.generalIssueMonth[data-issue-month]').forEach(el=>{
+    el.addEventListener('toggle',()=>{
+      if(!(generalIssueOpenMonthsState instanceof Set))generalIssueOpenMonthsState=new Set();
+      const m=String(el.dataset.issueMonth||'');
+      if(el.open)generalIssueOpenMonthsState.add(m);else generalIssueOpenMonthsState.delete(m);
+    });
+  });
   box.querySelectorAll('details.generalIssueDay[data-issue-day]').forEach(el=>{
     el.addEventListener('toggle',()=>{
       if(!(generalIssueOpenDaysState instanceof Set))generalIssueOpenDaysState=new Set();
