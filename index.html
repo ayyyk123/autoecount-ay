@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>아도라블 매출 자동화 v4.77</title>
+<title>아도라블 매출 자동화 v4.78</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /*!
@@ -411,6 +411,9 @@ window.CASH_RECEIPT_TEMPLATE_B64 = "0M8R4KGxGuEAAAAAAAAAAAAAAAAAAAAAPgADAP7/CQAG
   .taxProcessChecks label{display:inline-flex;align-items:center;gap:3px;font-size:11px;font-weight:750}
   .taxCombinedReceivedRow{background:#f0fdf4}
   .taxCombinedNormalRow{background:#f8fafc}
+  .taxCombinedDeferredRow{background:#f4f6ff}
+  .taxProcessChecks label{font-weight:500}
+  .taxProcessChecks .taxDeferCheck{color:#4338ca}
   .taxCombinedExcludedRow{background:#fff7ed}
   .taxTypeBadge{display:inline-flex;border-radius:999px;padding:3px 7px;font-size:10px;font-weight:850;background:#eff6ff;color:#1d4ed8}
   .taxTypeBadge.closed{background:#fee2e2;color:#991b1b}
@@ -761,7 +764,7 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .small,
 tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td label,
 tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb !important;}
 
-/* v4.77 헤더: 버전 변경사항 접기·펼치기 + 좁은 화면 제목 줄바꿈 방지 */
+/* v4.78 헤더: 버전 변경사항 접기·펼치기 + 좁은 화면 제목 줄바꿈 방지 */
 .head{flex-wrap:wrap;min-width:0}
 .headMain{flex:0 0 auto;max-width:100%;min-width:0}
 .headTitleRow{flex-wrap:nowrap;max-width:100%;min-width:0}
@@ -813,7 +816,7 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
     </div>
     <div class="headRight">
       <details class="versionDisclosure" id="appVersionDisclosure">
-        <summary class="versionSummary" title="버전 변경사항 펼치기"><span id="appVersionLabel">v4.77</span><span class="versionCaret" aria-hidden="true">▾</span></summary>
+        <summary class="versionSummary" title="버전 변경사항 펼치기"><span id="appVersionLabel">v4.78</span><span class="versionCaret" aria-hidden="true">▾</span></summary>
         <div class="versionChanges">이 박스 엑셀 서식 고정 · 세금계산서 통합관리 전용 엑셀 저장 · 월요일 미수정리 최신입금일/판매반영 순서 보정 · 반품 전액 다음판매 상계 선택</div>
       </details>
       <div id="autosaveStatus" class="autosaveStatus">최근 자동저장 확인 중…</div>
@@ -1436,6 +1439,7 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
             </div>
           </div>
 
+          <div class="taxBookSmallNote" style="margin:0 0 7px">'다음달 수취'로 표시한 거래처는 이번 달 미수취 집계에서 제외됩니다. 다음 달 월초점검을 하면 메모를 유지한 채 다시 미수취로 표시됩니다.</div>
           <div class="taxCombinedFilters">
             <input id="taxCustomerSearch" type="text" placeholder="거래처명 · 코드 · 장끼명 · 메모 검색">
             <select id="taxCustomerTypeFilter">
@@ -1447,6 +1451,7 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
             <select id="taxCustomerProcessFilter">
               <option value="all">처리상태 전체</option>
               <option value="pending">미수취</option>
+              <option value="deferred">다음달 수취</option>
               <option value="received">수취</option>
               <option value="auto">정식코드 자동완료</option>
               <option value="normal">일반</option>
@@ -8402,6 +8407,32 @@ function taxCheckRowKey(r){
   const p=taxIdentityParts(r);
   return p.bizNos[0]||p.codes[0]||p.names[0]||'';
 }
+/* v4.78: 당월 수취를 다음 달로 미루는 월별 상태. 다음 달 점검에서는 미수취로 되돌린다. */
+function taxNextCheckMonth(month){
+  const m=String(month||'');
+  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(m))return '';
+  const year=Number(m.slice(0,4)),mon=Number(m.slice(5,7));
+  return mon===12?`${year+1}-01`:`${year}-${String(mon+1).padStart(2,'0')}`;
+}
+function taxDeferredThisMonth(r,month=taxCheckState.month){
+  const to=String(r?.deferUntilMonth||'');
+  return !!(to&&month&&month<to&&!r?.received&&!r?.excluded&&!r?.normal);
+}
+function taxPriorForMonth(prior,month){
+  const row={...(prior||{})};
+  if(row.deferUntilMonth&&month>=row.deferUntilMonth)row.deferUntilMonth='';
+  return row;
+}
+/* 같은 거래처의 기록이 여러 달에 반복되어도 가장 가까운 월의 상태를 이어받는다.
+   기존 findTaxIdentityMatch는 동점이 2건이면 매칭이 실패하므로, 월별 이력에는 사용하지 않는다. */
+function findPriorTaxStateMatch(customer,priorRows){
+  let best=null,bestScore=0;
+  for(const row of priorRows||[]){
+    const score=taxIdentityScore(customer,row);
+    if(score>bestScore){best=row;bestScore=score}
+  }
+  return best?{row:best,score:bestScore}:null;
+}
 function mergeTaxCheckArchive(base,rows){
   const out={...(base&&typeof base==='object'?base:{})};
   for(const r of rows||[]){
@@ -8453,7 +8484,7 @@ async function scanTaxCustomers(){
   const closedPriorPool=[...(old.closed||[]),...Object.values(closedArchive||{}),...closedCarryRows];
 
   const autoBiz=temps.map(c=>{
-    const m=findTaxIdentityMatch(c,bizPriorPool),prior=m?.row||{};
+    const m=findPriorTaxStateMatch(c,bizPriorPool),prior=taxPriorForMonth(m?.row||{},month);
     return {
       ...prior,
       name:c.name,
@@ -8471,7 +8502,7 @@ async function scanTaxCustomers(){
     };
   });
   const autoClosed=closed.map(c=>{
-    const m=findTaxIdentityMatch(c,closedPriorPool),prior=m?.row||{};
+    const m=findPriorTaxStateMatch(c,closedPriorPool),prior=taxPriorForMonth(m?.row||{},month);
     return {
       ...prior,
       name:c.name,
@@ -8534,7 +8565,7 @@ window.toggleBizReg=async function(i,checked){
   const r=taxCheckState.bizRegs[i];if(!r)return;
   r.received=checked;
   if(checked){
-    r.excluded=false;r.normal=false;r.auto=false;r.autoCompletion=null;
+    r.excluded=false;r.normal=false;r.auto=false;r.autoCompletion=null;r.deferUntilMonth='';
     await clearTaxRowDynamicExclusion(r);
   }
   r.auto=false;if(!checked)r.autoCompletion=null;
@@ -8545,7 +8576,7 @@ window.toggleBizReg=async function(i,checked){
 window.toggleBizRegExclude=async function(i,checked){
   const r=taxCheckState.bizRegs[i];if(!r)return;
   r.excluded=checked;
-  if(checked){r.received=false;r.normal=false;r.auto=false}
+  if(checked){r.received=false;r.normal=false;r.auto=false;r.deferUntilMonth=''}
   const key=safeId(norm(r.code)||norm(r.name));
   if(checked){
     const data={code:r.code||'',name:r.name||'',jangkiName:r.jangkiName||'',nampyeonghwaFlag:!!r.nampyeonghwaFlag,createdFromMonth:taxCheckState.month||'',updatedAt:firebase.firestore.FieldValue.serverTimestamp()};
@@ -8560,12 +8591,30 @@ window.toggleBizRegExclude=async function(i,checked){
   renderTaxCheck();
   renderBizRegExclusionList();
 }
+window.toggleBizRegDeferred=async function(i,checked){
+  const r=taxCheckState.bizRegs?.[i];if(!r)return;
+  r.deferUntilMonth=checked?taxNextCheckMonth(taxCheckState.month):'';
+  if(checked){
+    r.received=false;r.excluded=false;r.normal=false;r.auto=false;r.autoCompletion=null;
+    await clearTaxRowDynamicExclusion(r);
+  }
+  await saveTaxMonth();renderTaxCheck();renderBizRegExclusionList();
+}
+window.toggleClosedBizRegDeferred=async function(i,checked){
+  const r=taxCheckState.closed?.[i];if(!r)return;
+  r.deferUntilMonth=checked?taxNextCheckMonth(taxCheckState.month):'';
+  if(checked){
+    r.received=false;r.excluded=false;r.normal=false;
+    await clearTaxRowDynamicExclusion(r);
+  }
+  await saveTaxMonth();renderTaxCheck();renderBizRegExclusionList();
+}
 window.saveBizMemo=async function(i,v){taxCheckState.bizRegs[i].memo=v;await saveTaxMonth()}
 window.toggleClosedBizRegReceived=async function(i,checked){
   const r=taxCheckState.closed[i];if(!r)return;
   r.received=checked;
   if(checked){
-    r.excluded=false;r.normal=false;
+    r.excluded=false;r.normal=false;r.deferUntilMonth='';
     await clearTaxRowDynamicExclusion(r);
   }
   await saveTaxMonth();
@@ -8575,7 +8624,7 @@ window.toggleClosedBizRegReceived=async function(i,checked){
 window.toggleClosedBizRegExclude=async function(i,checked){
   const r=taxCheckState.closed[i];if(!r)return;
   r.excluded=checked;
-  if(checked){r.received=false;r.normal=false}
+  if(checked){r.received=false;r.normal=false;r.deferUntilMonth=''}
 
   const key=safeId(norm(r.code)||norm(r.name));
   if(checked){
@@ -10066,6 +10115,7 @@ async function importClosedTaxCheckSheet(wb){
   const recvI=idx(['수취상태','수취']),
         exclI=idx(['제외']),
         normalI=idx(['일반']),
+        deferredI=idx(['다음달 수취']),
         legacyReqI=idx(['사업자등록증 요청','사업자등록증요청','요청']),
         nameI=idx(['거래처','거래처명']),
         codeI=idx(['코드','거래처코드']),
@@ -10088,6 +10138,7 @@ async function importClosedTaxCheckSheet(wb){
           excluded=exclI>=0?truthyExcelFlag(r[exclI]):false,
           normalFlag=!excluded&&((normalI>=0&&truthyExcelFlag(r[normalI]))||recv==='일반'),
           received=!excluded&&!normalFlag&&(recv.includes('수취완료')||truthyExcelFlag(recv)),
+          deferred=!excluded&&!normalFlag&&!received&&((deferredI>=0&&truthyExcelFlag(r[deferredI]))||recv==='다음달 수취'),
           legacyRequested=legacyReqI>=0?truthyExcelFlag(r[legacyReqI]):false,
           status=statusI>=0?norm(r[statusI]):'',
           nampyeonghwaFlag=nampyeonghwaI>=0?/남평화|Y|YES|TRUE|1/i.test(norm(r[nampyeonghwaI])):false,
@@ -10097,7 +10148,7 @@ async function importClosedTaxCheckSheet(wb){
     let i=byCode.get(code);
     if(i===undefined)i=byName.get(name);
     if(i===undefined){
-      current.push({name,code,status,nampyeonghwaFlag,received,excluded,normal:normalFlag,manual,memo});
+      current.push({name,code,status,nampyeonghwaFlag,received,excluded,normal:normalFlag,deferUntilMonth:deferred?taxNextCheckMonth(taxCheckState.month):'',manual,memo});
       i=current.length-1;
       if(code)byCode.set(code,i);
       if(name)byName.set(name,i);
@@ -10113,6 +10164,7 @@ async function importClosedTaxCheckSheet(wb){
         x.received=received;
         x.excluded=excluded;
         x.normal=normalFlag;
+        x.deferUntilMonth=deferred?taxNextCheckMonth(taxCheckState.month):'';
       }else if(legacyReqI>=0){
         x.received=false;
         x.excluded=false;
@@ -10164,6 +10216,7 @@ async function importTaxCheckExcel(file){
         recvI=idx(['수취상태','수취']),
         exclI=idx(['제외']),
         normalI=idx(['일반']),
+        deferredI=idx(['다음달 수취']),
         procI=idx(['처리구분','상태']),
         manualI=idx(['등록구분']);
 
@@ -10182,6 +10235,7 @@ async function importTaxCheckExcel(file){
           excluded=truthyExcelFlag(exclRaw)||recv==='제외'||proc==='제외',
           normalFlag=!excluded&&((normalI>=0&&truthyExcelFlag(r[normalI]))||recv==='일반'||proc==='일반'),
           received=!excluded&&!normalFlag&&(recv.includes('수취완료')||proc==='완료'||proc==='자동완료'),
+          deferred=!excluded&&!normalFlag&&!received&&((deferredI>=0&&truthyExcelFlag(r[deferredI]))||recv==='다음달 수취'||proc==='다음달 수취'),
           memo=memoI>=0?String(r[memoI]??'').trim():'',
           jangki=jangkiI>=0?norm(r[jangkiI]):'',
           nampyeonghwaFlag=nampyeonghwaI>=0?/남평화|Y|YES|TRUE|1/i.test(norm(r[nampyeonghwaI])):false,
@@ -10190,7 +10244,7 @@ async function importTaxCheckExcel(file){
     let i=byCode.get(code);
     if(i===undefined)i=byName.get(name);
     if(i===undefined){
-      current.push({name,code,jangkiName:jangki,nampyeonghwaFlag,received,excluded,normal:normalFlag,auto:proc==='자동완료',manual,memo});
+      current.push({name,code,jangkiName:jangki,nampyeonghwaFlag,received,excluded,normal:normalFlag,deferUntilMonth:deferred?taxNextCheckMonth(taxCheckState.month):'',auto:proc==='자동완료',manual,memo});
       i=current.length-1;
       if(code)byCode.set(code,i);if(name)byName.set(name,i);
       added++;
@@ -10199,7 +10253,7 @@ async function importTaxCheckExcel(file){
       x.name=name||x.name;x.code=code||x.code;x.jangkiName=jangki||x.jangkiName||'';
       if(nampyeonghwaI>=0)x.nampyeonghwaFlag=nampyeonghwaFlag;
       if(manualI>=0)x.manual=manual;
-      x.received=received;x.excluded=excluded;x.normal=normalFlag;x.auto=proc==='자동완료';x.memo=memo;
+      x.received=received;x.excluded=excluded;x.normal=normalFlag;x.deferUntilMonth=deferred?taxNextCheckMonth(taxCheckState.month):'';x.auto=proc==='자동완료';x.memo=memo;
       changed++;
     }
     await syncExclusionFromImportedRow(current[i]);
@@ -10222,30 +10276,32 @@ function downloadTaxCheckExcel(){
     const wb=XLSX.utils.book_new();
 
     const bizRows=[
-      ['수취상태','제외','일반','거래처','남평화 여부','임시코드','장끼거래처명','메모','처리구분','등록구분'],
+      ['수취상태','제외','일반','다음달 수취','거래처','남평화 여부','임시코드','장끼거래처명','메모','처리구분','등록구분'],
       ...biz.map(r=>[
-        r.received?'수취완료':r.normal?'일반':r.excluded?'제외':'요청필요',
+        r.received?'수취완료':r.normal?'일반':r.excluded?'제외':taxDeferredThisMonth(r)?'다음달 수취':'요청필요',
         r.excluded?'Y':'N',
         r.normal?'Y':'N',
+        taxDeferredThisMonth(r)?'Y':'N',
         r.name||'',
         r.nampyeonghwaFlag?'남평화':'',
         r.code||'',
         r.jangkiName||'',
         r.memo||'',
-        r.excluded?'제외':r.normal?'일반':r.auto?'자동완료':r.received?'완료':'미완료',
+        r.excluded?'제외':r.normal?'일반':r.auto?'자동완료':r.received?'완료':taxDeferredThisMonth(r)?'다음달 수취':'미완료',
         r.manual?'직접추가':'자동'
       ])
     ];
     const bizWs=XLSX.utils.aoa_to_sheet(bizRows);
-    bizWs['!cols']=[{wch:12},{wch:8},{wch:8},{wch:28},{wch:12},{wch:18},{wch:28},{wch:36},{wch:12},{wch:12}];
+    bizWs['!cols']=[{wch:12},{wch:8},{wch:8},{wch:14},{wch:28},{wch:12},{wch:18},{wch:28},{wch:36},{wch:12},{wch:12}];
     XLSX.utils.book_append_sheet(wb,bizWs,'사업자등록증 요청대상');
 
     const closedRows=[
-      ['수취상태','제외','일반','거래처','남평화 여부','코드','상태','메모','등록구분'],
+      ['수취상태','제외','일반','다음달 수취','거래처','남평화 여부','코드','상태','메모','등록구분'],
       ...closed.map(r=>[
-        r.received?'수취완료':r.normal?'일반':r.excluded?'제외':'요청필요',
+        r.received?'수취완료':r.normal?'일반':r.excluded?'제외':taxDeferredThisMonth(r)?'다음달 수취':'요청필요',
         r.excluded?'Y':'N',
         r.normal?'Y':'N',
+        taxDeferredThisMonth(r)?'Y':'N',
         r.name||'',
         r.nampyeonghwaFlag?'남평화':'',
         r.code||'',
@@ -10255,7 +10311,7 @@ function downloadTaxCheckExcel(){
       ])
     ];
     const closedWs=XLSX.utils.aoa_to_sheet(closedRows);
-    closedWs['!cols']=[{wch:12},{wch:8},{wch:8},{wch:30},{wch:12},{wch:18},{wch:14},{wch:40},{wch:12}];
+    closedWs['!cols']=[{wch:12},{wch:8},{wch:8},{wch:14},{wch:30},{wch:12},{wch:18},{wch:14},{wch:40},{wch:12}];
     XLSX.utils.book_append_sheet(wb,closedWs,'휴업폐업 확인');
 
     if(taxBookState.month){
@@ -10303,11 +10359,12 @@ function taxCombinedStatus(r){
   if(r?.received)return 'received';
   if(r?.normal)return 'normal';
   if(r?.excluded)return 'excluded';
+  if(taxDeferredThisMonth(r))return 'deferred';
   return 'pending';
 }
 function taxCombinedStatusLabel(r){
   const s=taxCombinedStatus(r);
-  return s==='auto'?'정식코드 자동완료':s==='received'?'수취완료':s==='normal'?'일반':s==='excluded'?'제외':'미수취';
+  return s==='auto'?'정식코드 자동완료':s==='received'?'수취완료':s==='normal'?'일반':s==='excluded'?'제외':s==='deferred'?'다음달 수취':'미수취';
 }
 function taxCombinedTypeLabel(x){
   if(x.source==='biz')return '사업자등록증';
@@ -10322,10 +10379,11 @@ function taxCombinedTypeBadge(x){
 function taxCombinedSortRank(r){
   const s=taxCombinedStatus(r);
   if(s==='pending')return 0;
-  if(s==='normal')return 1;
-  if(s==='excluded')return 2;
-  if(s==='received')return 3;
-  return 4; // 정식코드 자동완료는 맨 아래
+  if(s==='deferred')return 1;
+  if(s==='normal')return 2;
+  if(s==='excluded')return 3;
+  if(s==='received')return 4;
+  return 5; // 정식코드 자동완료는 맨 아래
 }
 function taxCombinedRows(){
   const out=[];
@@ -10383,13 +10441,13 @@ async function clearTaxRowDynamicExclusion(r){
 window.toggleBizRegNormal=async function(i,checked){
   const r=taxCheckState.bizRegs[i];if(!r)return;
   r.normal=checked;
-  if(checked){r.received=false;r.excluded=false;r.auto=false;await clearTaxRowDynamicExclusion(r)}
+  if(checked){r.received=false;r.excluded=false;r.auto=false;r.deferUntilMonth='';await clearTaxRowDynamicExclusion(r)}
   await saveTaxMonth();renderTaxCheck();renderBizRegExclusionList();
 }
 window.toggleClosedBizRegNormal=async function(i,checked){
   const r=taxCheckState.closed[i];if(!r)return;
   r.normal=checked;
-  if(checked){r.received=false;r.excluded=false;await clearTaxRowDynamicExclusion(r)}
+  if(checked){r.received=false;r.excluded=false;r.deferUntilMonth='';await clearTaxRowDynamicExclusion(r)}
   await saveTaxMonth();renderTaxCheck();renderBizRegExclusionList();
 }
 function renderTaxCheck(){
@@ -10421,6 +10479,7 @@ function renderTaxCheck(){
     received:base.filter(x=>taxCombinedStatus(x.record)==='received').length,
     auto:base.filter(x=>taxCombinedStatus(x.record)==='auto').length,
     pending:base.filter(x=>taxCombinedStatus(x.record)==='pending').length,
+    deferred:base.filter(x=>taxCombinedStatus(x.record)==='deferred').length,
     normal:base.filter(x=>taxCombinedStatus(x.record)==='normal').length,
     excluded:base.filter(x=>taxCombinedStatus(x.record)==='excluded').length
   };
@@ -10439,6 +10498,7 @@ function renderTaxCheck(){
     <span class="statusPill ok">수취 ${counts.received}건</span>
     <span class="statusPill ok">자동완료 ${counts.auto}건</span>
     <span class="statusPill ${counts.pending?'warn':'ok'}">미수취 ${counts.pending}건</span>
+    <span class="statusPill">다음달 수취 ${counts.deferred}건</span>
     <span class="statusPill">일반 ${counts.normal}건</span>
     <span class="statusPill">제외 ${counts.excluded}건</span>`;
 
@@ -10450,9 +10510,10 @@ function renderTaxCheck(){
         const toggleReceived=source==='biz'?`toggleBizReg(${i},this.checked)`:`toggleClosedBizRegReceived(${i},this.checked)`;
         const toggleExcluded=source==='biz'?`toggleBizRegExclude(${i},this.checked)`:`toggleClosedBizRegExclude(${i},this.checked)`;
         const toggleNormal=source==='biz'?`toggleBizRegNormal(${i},this.checked)`:`toggleClosedBizRegNormal(${i},this.checked)`;
+        const toggleDeferred=source==='biz'?`toggleBizRegDeferred(${i},this.checked)`:`toggleClosedBizRegDeferred(${i},this.checked)`;
         const saveMemo=source==='biz'?`saveBizMemo(${i},this.value)`:`saveClosedBizMemo(${i},this.value)`;
         const del=source==='biz'?`deleteManualBizRegTarget(${i})`:`deleteManualClosedTarget(${i})`;
-        const rowClass=(status==='received'||status==='auto')?'taxCombinedReceivedRow':status==='normal'?'taxCombinedNormalRow':status==='excluded'?'taxCombinedExcludedRow':'';
+        const rowClass=(status==='received'||status==='auto')?'taxCombinedReceivedRow':status==='normal'?'taxCombinedNormalRow':status==='excluded'?'taxCombinedExcludedRow':status==='deferred'?'taxCombinedDeferredRow':'';
         const stateBadge=status==='auto'
           ?'<span class="statusPill ok">정식코드 자동완료</span>'
           :status==='received'
@@ -10461,7 +10522,9 @@ function renderTaxCheck(){
             ?'<span class="statusPill">일반</span>'
             :status==='excluded'
               ?'<span class="statusPill warn">제외</span>'
-              :'<span class="statusPill bad">미수취</span>';
+              :status==='deferred'
+                ?`<span class="statusPill">${esc(taxNextCheckMonth(taxCheckState.month))} 수취 예정</span>`
+                :'<span class="statusPill bad">미수취</span>';
 
         return `<tr class="${rowClass}">
           <td>
@@ -10469,6 +10532,7 @@ function renderTaxCheck(){
               <label><input type="checkbox" ${r.received?'checked':''} onchange="${toggleReceived}"> 수취</label>
               <label><input type="checkbox" ${r.excluded?'checked':''} onchange="${toggleExcluded}"> 제외</label>
               <label><input type="checkbox" ${r.normal?'checked':''} onchange="${toggleNormal}"> 일반</label>
+              <label class="taxDeferCheck"><input type="checkbox" ${taxDeferredThisMonth(r)?'checked':''} onchange="${toggleDeferred}"> 다음달 수취</label>
             </div>
             <div style="margin-top:4px">${stateBadge}</div>
           </td>
