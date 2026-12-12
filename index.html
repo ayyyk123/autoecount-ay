@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>아도라블 매출 자동화 v4.79</title>
+<title>아도라블 매출 자동화 v4.80</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /*!
@@ -816,8 +816,8 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
     </div>
     <div class="headRight">
       <details class="versionDisclosure" id="appVersionDisclosure">
-        <summary class="versionSummary" title="버전 변경사항 펼치기"><span id="appVersionLabel">v4.79</span><span class="versionCaret" aria-hidden="true">▾</span></summary>
-        <div class="versionChanges">이 박스 엑셀 서식 고정 · 세금계산서 통합관리 전용 엑셀 저장 · 월요일 미수정리 최신입금일/판매반영 순서 보정 · 반품 전액 다음판매 상계 선택</div>
+        <summary class="versionSummary" title="버전 변경사항 펼치기"><span id="appVersionLabel">v4.80</span><span class="versionCaret" aria-hidden="true">▾</span></summary>
+        <div class="versionChanges">사업자등록증 직접추가 항목의 과거 정식코드 자동완료 오표기 정정 · 미수취 이월 월 표시 · 기존 자동추출 규칙 유지</div>
       </details>
       <div id="autosaveStatus" class="autosaveStatus">최근 자동저장 확인 중…</div>
       <div id="firebaseSyncStatus" class="firebaseSyncStatus">Firebase 연결 대기</div>
@@ -8142,6 +8142,9 @@ async function loadTaxMonth(month){
       ?{month,...snap.data()}
       :{month,bizRegs:[],closed:[],notes:[],bizRegStateArchive:{},closedStateArchive:{}};
 
+    // 저장돼 있던 이전 버전의 수기 요청 자동완료 오표기를 바로잡는다.
+    const legacyManualFixes=taxRepairLegacyManualAutoRows(nextState.bizRegs||[])
+      +taxRepairLegacyManualAutoArchive(nextState.bizRegStateArchive||{});
     const carryResult=await carryForwardMonthlyTaxNotes(month,nextState.notes||[]);
     if(requestId!==taxMonthLoadSeq)return;
     nextState.notes=carryResult.notes;
@@ -8158,6 +8161,16 @@ async function loadTaxMonth(month){
       if(requestId!==taxMonthLoadSeq)return;
       if(previousSnap.exists){
         const prev=previousSnap.data()||{};
+        const priorFixed=taxRepairLegacyManualAutoRows(prev.bizRegs||[])
+          +taxRepairLegacyManualAutoArchive(prev.bizRegStateArchive||{});
+        if(priorFixed){
+          await userCol('taxInvoiceChecks').doc(previousMonth).set({
+            bizRegs:prev.bizRegs||[],
+            bizRegStateArchive:prev.bizRegStateArchive||{},
+            updatedAt:firebase.firestore.FieldValue.serverTimestamp()
+          },{merge:true});
+          if(requestId!==taxMonthLoadSeq)return;
+        }
         nextState.bizRegs=nextState.bizRegs||[];
         nextState.closed=nextState.closed||[];
         manualBizCarried=taxCarryPendingManualRows(month,prev.bizRegs||[],nextState.bizRegs,nextState.bizManualCarrySuppressed||[]);
@@ -8180,7 +8193,7 @@ async function loadTaxMonth(month){
 
     const removedBiz=beforeBiz-taxCheckState.bizRegs.length;
     const removedClosed=beforeClosed-taxCheckState.closed.length;
-    if(removedBiz>0||removedClosed>0||carryResult.added>0||manualBizCarried>0||manualClosedCarried>0){
+    if(removedBiz>0||removedClosed>0||carryResult.added>0||manualBizCarried>0||manualClosedCarried>0||legacyManualFixes>0){
       await saveTaxMonth();
       if(requestId!==taxMonthLoadSeq)return;
     }
@@ -8190,6 +8203,7 @@ async function loadTaxMonth(month){
     if(!loadedBook||requestId!==taxMonthLoadSeq)return;
 
     const parts=[];
+    if(legacyManualFixes>0)parts.push(`직접추가 자동완료 오표기 ${legacyManualFixes}건 정정`);
     if(removedBiz>0)parts.push(`사업자등록증 요청 ${removedBiz}곳 정리`);
     if(removedClosed>0)parts.push(`휴·폐업 확인 ${removedClosed}곳 정리`);
     if(carryResult.added>0)parts.push(`미완료 유의사항 ${carryResult.added}건 이월`);
@@ -8290,6 +8304,7 @@ async function addManualBizRegTarget(){
     normal:false,
     auto:false,
     manual:true,
+    manualOriginMonth:taxCheckState.month,
     memo:''
   });
   await saveTaxMonth();
@@ -8318,6 +8333,7 @@ async function addManualClosedBizRegTarget(){
     excluded:false,
     normal:false,
     manual:true,
+    manualOriginMonth:taxCheckState.month,
     memo:''
   });
   await saveTaxMonth();
@@ -8443,6 +8459,43 @@ function taxPriorForMonth(prior,month){
   if(row.deferUntilMonth&&month>=row.deferUntilMonth)row.deferUntilMonth='';
   return row;
 }
+/* v4.80: v4.78에서 직접추가한 거래처까지 정식코드 자동완료시킨 오표기만 정정한다.
+   실제로 사람이 수취 체크한 기록은 autoCompletion이 지워지므로 수정하지 않는다. */
+function taxLegacyManualAutoMistake(r){
+  return !!(r?.manual&&r?.received&&r?.auto&&r?.autoCompletion);
+}
+function taxRepairLegacyManualAutoRow(r){
+  if(!taxLegacyManualAutoMistake(r))return false;
+  const auto=r.autoCompletion||{};
+  const autoMemo=`${auto.completedMonth||''} 정식코드 전환 자동완료 · ${auto.matchedBy||''} 연결 · 정식코드 ${auto.currentCode||'-'}`;
+  const memo=String(r.memo||'');
+  if(autoMemo.trim()&&memo.includes(autoMemo)){
+    r.memo=memo.replace(autoMemo,'').replace(/\/{2,}/g,'/').replace(/^\s*\/|\/\s*$/g,'').trim();
+  }
+  r.received=false;
+  r.auto=false;
+  r.autoCompletion=null;
+  return true;
+}
+function taxRepairLegacyManualAutoRows(rows){
+  let fixed=0;
+  for(const row of rows||[])if(taxRepairLegacyManualAutoRow(row))fixed++;
+  return fixed;
+}
+function taxRepairLegacyManualAutoArchive(archive){
+  let fixed=0;
+  for(const row of Object.values(archive||{}))if(taxRepairLegacyManualAutoRow(row))fixed++;
+  return fixed;
+}
+function taxManualOriginMonth(r,month){
+  const m=r?.manualOriginMonth||r?.carryFromMonth||month;
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(String(m||''))?m:month;
+}
+function taxManualRowUiLabel(r,month){
+  const origin=taxManualOriginMonth(r,month);
+  if(!origin||origin===month)return '이번 달 직접추가';
+  return `${origin.replace('-','.')} 직접추가 → ${month.replace('-','.')} 이월`;
+}
 /* v4.79: "직접추가" 미수취 건만 전월 -> 당월로 이월한다.
    자동추출(임시코드/휴폐업)의 기존 규칙은 수정하지 않는다. */
 function taxManualStillPending(row){
@@ -8459,10 +8512,12 @@ function taxCarryPendingManualRows(month,previousRows,currentRows,suppressed=[])
     if((suppressed||[]).some(x=>taxIdentityScore(x,prior)>0))continue;
     if(rows.some(x=>taxIdentityScore(x,prior)>0))continue;
     const carried=taxPriorForMonth(prior,month);
+    taxRepairLegacyManualAutoRow(carried);
     carried.received=false;
     carried.auto=false;
     carried.autoCompletion=null;
     carried.manual=true;
+    carried.manualOriginMonth=taxManualOriginMonth(prior,taxShiftMonth(month,-1));
     carried.carryFromMonth=taxShiftMonth(month,-1);
     rows.push(carried);
     added++;
@@ -8493,6 +8548,8 @@ function rememberCurrentTaxCheckStates(){
 }
 async function saveTaxMonth(){
   if(!user||!taxCheckState.month)return;
+  taxRepairLegacyManualAutoRows(taxCheckState.bizRegs||[]);
+  taxRepairLegacyManualAutoArchive(taxCheckState.bizRegStateArchive||{});
   rememberCurrentTaxCheckStates();
   await userCol('taxInvoiceChecks').doc(taxCheckState.month).set({
     bizRegs:taxCheckState.bizRegs||[],
@@ -8526,6 +8583,10 @@ async function scanTaxCustomers(){
     carryRows.push(...(d.data().bizRegs||[]));
     closedCarryRows.push(...(d.data().closed||[]));
   }
+  // 예전 v4.78의 잘못된 수기 자동완료가 이번 달 재점검으로 되살아나지 않게 한다.
+  taxRepairLegacyManualAutoRows(old.bizRegs||[]);
+  taxRepairLegacyManualAutoArchive(old.bizRegStateArchive||{});
+  taxRepairLegacyManualAutoRows(carryRows);
   const bizArchive=mergeTaxCheckArchive(old.bizRegStateArchive,old.bizRegs||[]);
   const closedArchive=mergeTaxCheckArchive(old.closedStateArchive,old.closed||[]);
   const bizPriorPool=[...(old.bizRegs||[]),...Object.values(bizArchive||{}),...carryRows];
@@ -8595,7 +8656,10 @@ async function autoCompletePriorBizRegs(entries,currentMonth){
   const snap=await userCol('taxInvoiceChecks').get();
   for(const d of snap.docs){
     if(d.id>=currentMonth)continue;
-    const data=d.data(),regs=data.bizRegs||[];let changed=false;
+    const data=d.data(),regs=data.bizRegs||[];
+    let changed=taxRepairLegacyManualAutoRows(regs)>0;
+    const archive=data.bizRegStateArchive||{};
+    if(taxRepairLegacyManualAutoArchive(archive)>0)changed=true;
     for(const r of regs){
       if(r.received||r.excluded||r.manual)continue;
       const match=findTaxIdentityMatch(r,entries);
@@ -8613,7 +8677,11 @@ async function autoCompletePriorBizRegs(entries,currentMonth){
         changed=true;
       }
     }
-    if(changed)await d.ref.set({bizRegs:regs,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
+    if(changed)await d.ref.set({
+      bizRegs:regs,
+      bizRegStateArchive:mergeTaxCheckArchive(archive,regs),
+      updatedAt:firebase.firestore.FieldValue.serverTimestamp()
+    },{merge:true});
   }
 }
 window.toggleBizReg=async function(i,checked){
@@ -10333,7 +10401,7 @@ function downloadTaxCheckExcel(){
     const bizRows=[
       ['수취상태','제외','일반','다음달 수취','거래처','남평화 여부','임시코드','장끼거래처명','메모','처리구분','등록구분'],
       ...biz.map(r=>[
-        r.received?'수취완료':r.normal?'일반':r.excluded?'제외':taxDeferredThisMonth(r)?'다음달 수취':'요청필요',
+        (r.received&&!taxLegacyManualAutoMistake(r))?'수취완료':r.normal?'일반':r.excluded?'제외':taxDeferredThisMonth(r)?'다음달 수취':'요청필요',
         r.excluded?'Y':'N',
         r.normal?'Y':'N',
         taxDeferredThisMonth(r)?'Y':'N',
@@ -10342,7 +10410,7 @@ function downloadTaxCheckExcel(){
         r.code||'',
         r.jangkiName||'',
         r.memo||'',
-        r.excluded?'제외':r.normal?'일반':r.auto?'자동완료':r.received?'완료':taxDeferredThisMonth(r)?'다음달 수취':'미완료',
+        r.excluded?'제외':r.normal?'일반':r.auto&&!r.manual?'자동완료':r.received&&!taxLegacyManualAutoMistake(r)?'완료':taxDeferredThisMonth(r)?'다음달 수취':'미완료',
         r.manual?'직접추가':'자동'
       ])
     ];
@@ -10353,7 +10421,7 @@ function downloadTaxCheckExcel(){
     const closedRows=[
       ['수취상태','제외','일반','다음달 수취','거래처','남평화 여부','코드','상태','메모','등록구분'],
       ...closed.map(r=>[
-        r.received?'수취완료':r.normal?'일반':r.excluded?'제외':taxDeferredThisMonth(r)?'다음달 수취':'요청필요',
+        (r.received&&!taxLegacyManualAutoMistake(r))?'수취완료':r.normal?'일반':r.excluded?'제외':taxDeferredThisMonth(r)?'다음달 수취':'요청필요',
         r.excluded?'Y':'N',
         r.normal?'Y':'N',
         taxDeferredThisMonth(r)?'Y':'N',
@@ -10410,6 +10478,8 @@ function downloadTaxCheckExcel(){
 
 
 function taxCombinedStatus(r){
+  // 직접추가에 남아 있는 옛 자동완료 기록은 표시상으로도 절대 수취 취급하지 않는다.
+  if(taxLegacyManualAutoMistake(r))return 'pending';
   if(r?.auto&&r?.received)return 'auto';
   if(r?.received)return 'received';
   if(r?.normal)return 'normal';
@@ -10584,7 +10654,7 @@ function renderTaxCheck(){
         return `<tr class="${rowClass}">
           <td>
             <div class="taxProcessChecks">
-              <label><input type="checkbox" ${r.received?'checked':''} onchange="${toggleReceived}"> 수취</label>
+              <label><input type="checkbox" ${r.received&&!taxLegacyManualAutoMistake(r)?'checked':''} onchange="${toggleReceived}"> 수취</label>
               <label><input type="checkbox" ${r.excluded?'checked':''} onchange="${toggleExcluded}"> 제외</label>
               <label><input type="checkbox" ${r.normal?'checked':''} onchange="${toggleNormal}"> 일반</label>
               <label class="taxDeferCheck"><input type="checkbox" ${taxDeferredThisMonth(r)?'checked':''} onchange="${toggleDeferred}"> 다음달 수취</label>
@@ -10596,7 +10666,7 @@ function renderTaxCheck(){
           <td>${nampyeonghwaBadge(r)||'<span class="small">-</span>'}</td>
           <td>${esc(r.code||'')}</td>
           <td><input value="${escAttr(r.memo||'')}" placeholder="메모" onchange="${saveMemo}" style="width:100%;min-width:220px;box-sizing:border-box"></td>
-          <td>${r.auto&&r.autoCompletion?`<span class="statusPill ok">자동완료</span><div class="small" style="margin-top:4px">${esc(r.autoCompletion.completedMonth||'')} · ${esc(r.autoCompletion.matchedBy||'')}<br>정식코드 ${esc(r.autoCompletion.currentCode||'-')}<br>${esc(r.autoCompletion.currentName||'')}${r.autoCompletion.currentJangkiName?` / 장끼 ${esc(r.autoCompletion.currentJangkiName)}`:''}</div>`:r.manual?`<span class="statusPill warn">직접추가</span> <button class="btn light" onclick="${del}">삭제</button>`:'-'}</td>
+          <td>${r.manual?`<span class="statusPill warn">직접추가</span> <button class="btn light" onclick="${del}">삭제</button><div class="small" style="margin-top:4px">${esc(taxManualRowUiLabel(r,taxCheckState.month))}</div>`:r.auto&&r.autoCompletion?`<span class="statusPill ok">자동완료</span><div class="small" style="margin-top:4px">${esc(r.autoCompletion.completedMonth||'')} · ${esc(r.autoCompletion.matchedBy||'')}<br>정식코드 ${esc(r.autoCompletion.currentCode||'-')}<br>${esc(r.autoCompletion.currentName||'')}${r.autoCompletion.currentJangkiName?` / 장끼 ${esc(r.autoCompletion.currentJangkiName)}`:''}</div>`:'-'}</td>
         </tr>`;
       }).join('')}</tbody></table>`
     : '<div class="small" style="padding:10px">조건에 맞는 거래처가 없습니다.</div>';
