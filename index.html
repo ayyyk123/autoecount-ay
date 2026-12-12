@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>아도라블 매출 자동화 v4.78</title>
+<title>아도라블 매출 자동화 v4.79</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /*!
@@ -816,7 +816,7 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
     </div>
     <div class="headRight">
       <details class="versionDisclosure" id="appVersionDisclosure">
-        <summary class="versionSummary" title="버전 변경사항 펼치기"><span id="appVersionLabel">v4.78</span><span class="versionCaret" aria-hidden="true">▾</span></summary>
+        <summary class="versionSummary" title="버전 변경사항 펼치기"><span id="appVersionLabel">v4.79</span><span class="versionCaret" aria-hidden="true">▾</span></summary>
         <div class="versionChanges">이 박스 엑셀 서식 고정 · 세금계산서 통합관리 전용 엑셀 저장 · 월요일 미수정리 최신입금일/판매반영 순서 보정 · 반품 전액 다음판매 상계 선택</div>
       </details>
       <div id="autosaveStatus" class="autosaveStatus">최근 자동저장 확인 중…</div>
@@ -1439,7 +1439,7 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
             </div>
           </div>
 
-          <div class="taxBookSmallNote" style="margin:0 0 7px">'다음달 수취'로 표시한 거래처는 이번 달 미수취 집계에서 제외됩니다. 다음 달 월초점검을 하면 메모를 유지한 채 다시 미수취로 표시됩니다.</div>
+          <div class="taxBookSmallNote" style="margin:0 0 7px">'다음달 수취'로 표시한 거래처는 이번 달 미수취 집계에서 제외됩니다. 다음 달 월초점검을 하면 메모를 유지한 채 다시 미수취로 표시됩니다. 직접 추가한 미수취 거래처도 다음 달 자동 이월됩니다.</div>
           <div class="taxCombinedFilters">
             <input id="taxCustomerSearch" type="text" placeholder="거래처명 · 코드 · 장끼명 · 메모 검색">
             <select id="taxCustomerTypeFilter">
@@ -8151,6 +8151,19 @@ async function loadTaxMonth(month){
 
     const beforeBiz=(nextState.bizRegs||[]).length;
     const beforeClosed=(nextState.closed||[]).length;
+    const previousMonth=taxShiftMonth(month,-1);
+    let manualBizCarried=0,manualClosedCarried=0;
+    if(previousMonth){
+      const previousSnap=await userCol('taxInvoiceChecks').doc(previousMonth).get();
+      if(requestId!==taxMonthLoadSeq)return;
+      if(previousSnap.exists){
+        const prev=previousSnap.data()||{};
+        nextState.bizRegs=nextState.bizRegs||[];
+        nextState.closed=nextState.closed||[];
+        manualBizCarried=taxCarryPendingManualRows(month,prev.bizRegs||[],nextState.bizRegs,nextState.bizManualCarrySuppressed||[]);
+        manualClosedCarried=taxCarryPendingManualRows(month,prev.closed||[],nextState.closed,nextState.closedManualCarrySuppressed||[]);
+      }
+    }
     nextState.bizRegs=(nextState.bizRegs||[]).filter(r=>{
       if(r.excluded)return true;
       return !isBizRegRequestExcluded(r);
@@ -8167,7 +8180,7 @@ async function loadTaxMonth(month){
 
     const removedBiz=beforeBiz-taxCheckState.bizRegs.length;
     const removedClosed=beforeClosed-taxCheckState.closed.length;
-    if(removedBiz>0||removedClosed>0||carryResult.added>0){
+    if(removedBiz>0||removedClosed>0||carryResult.added>0||manualBizCarried>0||manualClosedCarried>0){
       await saveTaxMonth();
       if(requestId!==taxMonthLoadSeq)return;
     }
@@ -8180,6 +8193,7 @@ async function loadTaxMonth(month){
     if(removedBiz>0)parts.push(`사업자등록증 요청 ${removedBiz}곳 정리`);
     if(removedClosed>0)parts.push(`휴·폐업 확인 ${removedClosed}곳 정리`);
     if(carryResult.added>0)parts.push(`미완료 유의사항 ${carryResult.added}건 이월`);
+    if(manualBizCarried+manualClosedCarried>0)parts.push(`직접추가 미수취 ${manualBizCarried+manualClosedCarried}곳 이월`);
     parts.push(`${taxMonthDisplay(month)} Firebase 자료 불러오기 완료`);
     if($('taxScanStatus'))$('taxScanStatus').textContent=parts.join(' · ');
   }catch(e){
@@ -8262,6 +8276,7 @@ async function addManualBizRegTarget(){
   }
 
   const removedExclusions=await clearExclusionForManualRequest(c);
+  taxCheckState.bizManualCarrySuppressed=(taxCheckState.bizManualCarrySuppressed||[]).filter(x=>taxIdentityScore(x,c)===0);
   taxCheckState.bizRegs=taxCheckState.bizRegs||[];
   taxCheckState.bizRegs.push({
     name:c.name,
@@ -8291,6 +8306,7 @@ async function addManualClosedBizRegTarget(){
   }
 
   const removedExclusions=await clearExclusionForManualRequest(c);
+  taxCheckState.closedManualCarrySuppressed=(taxCheckState.closedManualCarrySuppressed||[]).filter(x=>taxIdentityScore(x,c)===0);
   const status=$('manualClosedStatus').value||'휴업';
   taxCheckState.closed=taxCheckState.closed||[];
   taxCheckState.closed.push({
@@ -8313,6 +8329,8 @@ async function addManualClosedBizRegTarget(){
 window.deleteManualBizRegTarget=async function(i){
   const r=taxCheckState.bizRegs?.[i];if(!r||!r.manual)return;
   if(!confirm(`${r.name} 직접추가 요청대상을 삭제할까요?`))return;
+  taxCheckState.bizManualCarrySuppressed=taxCheckState.bizManualCarrySuppressed||[];
+  taxCheckState.bizManualCarrySuppressed.push({code:r.code,name:r.name,jangkiName:r.jangkiName,bizNo:r.bizNo,identityAliases:r.identityAliases});
   taxCheckState.bizRegs.splice(i,1);
   await saveTaxMonth();
   renderTaxCheck();
@@ -8320,6 +8338,8 @@ window.deleteManualBizRegTarget=async function(i){
 window.deleteManualClosedTarget=async function(i){
   const r=taxCheckState.closed?.[i];if(!r||!r.manual)return;
   if(!confirm(`${r.name} 직접추가 휴·폐업 항목을 삭제할까요?`))return;
+  taxCheckState.closedManualCarrySuppressed=taxCheckState.closedManualCarrySuppressed||[];
+  taxCheckState.closedManualCarrySuppressed.push({code:r.code,name:r.name,jangkiName:r.jangkiName,bizNo:r.bizNo,identityAliases:r.identityAliases});
   taxCheckState.closed.splice(i,1);
   await saveTaxMonth();
   renderTaxCheck();
@@ -8423,6 +8443,32 @@ function taxPriorForMonth(prior,month){
   if(row.deferUntilMonth&&month>=row.deferUntilMonth)row.deferUntilMonth='';
   return row;
 }
+/* v4.79: "직접추가" 미수취 건만 전월 -> 당월로 이월한다.
+   자동추출(임시코드/휴폐업)의 기존 규칙은 수정하지 않는다. */
+function taxManualStillPending(row){
+  if(!row?.manual||row.normal||row.excluded)return false;
+  // 과거 정식코드 자동완료에 의해 수취로 잘못 찍힌 수기 재요청은 실제 수취가 아니다.
+  if(row.received)return !!(row.auto&&row.autoCompletion);
+  return true;
+}
+function taxCarryPendingManualRows(month,previousRows,currentRows,suppressed=[]){
+  const rows=Array.isArray(currentRows)?currentRows:[];
+  let added=0;
+  for(const prior of previousRows||[]){
+    if(!taxManualStillPending(prior)||isBizRegRequestExcluded(prior))continue;
+    if((suppressed||[]).some(x=>taxIdentityScore(x,prior)>0))continue;
+    if(rows.some(x=>taxIdentityScore(x,prior)>0))continue;
+    const carried=taxPriorForMonth(prior,month);
+    carried.received=false;
+    carried.auto=false;
+    carried.autoCompletion=null;
+    carried.manual=true;
+    carried.carryFromMonth=taxShiftMonth(month,-1);
+    rows.push(carried);
+    added++;
+  }
+  return added;
+}
 /* 같은 거래처의 기록이 여러 달에 반복되어도 가장 가까운 월의 상태를 이어받는다.
    기존 findTaxIdentityMatch는 동점이 2건이면 매칭이 실패하므로, 월별 이력에는 사용하지 않는다. */
 function findPriorTaxStateMatch(customer,priorRows){
@@ -8454,6 +8500,8 @@ async function saveTaxMonth(){
     notes:taxCheckState.notes||[],
     bizRegStateArchive:taxCheckState.bizRegStateArchive||{},
     closedStateArchive:taxCheckState.closedStateArchive||{},
+    bizManualCarrySuppressed:taxCheckState.bizManualCarrySuppressed||[],
+    closedManualCarrySuppressed:taxCheckState.closedManualCarrySuppressed||[],
     updatedAt:firebase.firestore.FieldValue.serverTimestamp()
   },{merge:true});
 }
@@ -8522,14 +8570,21 @@ async function scanTaxCustomers(){
 
   const manualBiz=(old.bizRegs||[]).filter(r=>r.manual&&!autoBiz.some(x=>exclusionMatchesCustomer(x,r))&&!isBizRegRequestExcluded(r));
   const manualClosed=(old.closed||[]).filter(r=>r.manual&&!autoClosed.some(x=>exclusionMatchesCustomer(x,r))&&!isBizRegRequestExcluded(r));
+  const prevMonth=taxShiftMonth(month,-1);
+  const prevData=allSnap.docs.find(d=>d.id===prevMonth)?.data()||{};
+  const bizRows=[...autoBiz,...manualBiz],closedRows=[...autoClosed,...manualClosed];
+  taxCarryPendingManualRows(month,prevData.bizRegs||[],bizRows,old.bizManualCarrySuppressed||[]);
+  taxCarryPendingManualRows(month,prevData.closed||[],closedRows,old.closedManualCarrySuppressed||[]);
 
   taxCheckState={
     month,
-    bizRegs:[...autoBiz,...manualBiz],
-    closed:[...autoClosed,...manualClosed],
+    bizRegs:bizRows,
+    closed:closedRows,
     notes:(Array.isArray(old.notes)?old.notes:[]).map(x=>normalizeTaxNote(x,'monthly',month)).filter(x=>x.text),
-    bizRegStateArchive:mergeTaxCheckArchive(bizArchive,[...autoBiz,...manualBiz]),
-    closedStateArchive:mergeTaxCheckArchive(closedArchive,[...autoClosed,...manualClosed])
+    bizRegStateArchive:mergeTaxCheckArchive(bizArchive,bizRows),
+    closedStateArchive:mergeTaxCheckArchive(closedArchive,closedRows),
+    bizManualCarrySuppressed:old.bizManualCarrySuppressed||[],
+    closedManualCarrySuppressed:old.closedManualCarrySuppressed||[]
   };
   await autoCompletePriorBizRegs(entries,month);
   await saveTaxMonth();
@@ -8542,7 +8597,7 @@ async function autoCompletePriorBizRegs(entries,currentMonth){
     if(d.id>=currentMonth)continue;
     const data=d.data(),regs=data.bizRegs||[];let changed=false;
     for(const r of regs){
-      if(r.received||r.excluded)continue;
+      if(r.received||r.excluded||r.manual)continue;
       const match=findTaxIdentityMatch(r,entries);
       const cur=match?.row;
       if(cur&&!isTempCustomerCode(cur.code)){
