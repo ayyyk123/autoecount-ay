@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>아도라블 매출 자동화 v4.80</title>
+<title>아도라블 매출 자동화 v4.81</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /*!
@@ -166,6 +166,18 @@ window.CASH_RECEIPT_TEMPLATE_B64 = "0M8R4KGxGuEAAAAAAAAAAAAAAAAAAAAAPgADAP7/CQAG
   .dataSafetyStatus.error{color:#b91c1c;font-weight:800}
   .dataSafetyRestoreLabel{display:inline-flex;align-items:center;cursor:pointer}
   .dataSafetyRestoreLabel input{display:none}
+  .backupCategoryMenu{position:relative;display:inline-flex}
+  .backupCategoryMenu>summary{cursor:pointer;list-style:none;user-select:none}
+  .backupCategoryMenu>summary::-webkit-details-marker{display:none}
+  .backupCategoryPopover{position:absolute;right:0;top:calc(100% + 6px);width:325px;max-width:90vw;z-index:95;background:#fff;border:1px solid #dbe3ee;border-radius:10px;padding:13px;box-shadow:0 8px 28px rgba(15,23,42,.16);color:#334155;text-align:left}
+  .backupCategoryTitle{font-size:12px;font-weight:650;margin-bottom:8px}
+  .backupCategoryCheckList{display:grid;grid-template-columns:1fr 1fr;gap:6px 10px;font-size:12px}
+  .backupCategoryCheckList label{display:flex;gap:5px;align-items:center;white-space:nowrap;cursor:pointer}
+  .backupCategoryCheckList input{accent-color:#2563eb}
+  .backupCategoryActions{display:flex;gap:8px;justify-content:flex-end;margin-top:10px}
+  .backupCategoryHelp{font-size:10px;line-height:1.55;color:#64748b;margin-top:10px}
+  .backupPerformance{max-width:620px;font-size:10px;line-height:1.5;text-align:right;color:#64748b;white-space:normal}
+  .backupPerformance:empty{display:none}
 
   .headMain{min-width:0;flex:1}
   .headTitleRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -816,18 +828,37 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
     </div>
     <div class="headRight">
       <details class="versionDisclosure" id="appVersionDisclosure">
-        <summary class="versionSummary" title="버전 변경사항 펼치기"><span id="appVersionLabel">v4.80</span><span class="versionCaret" aria-hidden="true">▾</span></summary>
-        <div class="versionChanges">사업자등록증 직접추가 항목의 과거 정식코드 자동완료 오표기 정정 · 미수취 이월 월 표시 · 기존 자동추출 규칙 유지</div>
+        <summary class="versionSummary" title="버전 변경사항 펼치기"><span id="appVersionLabel">v4.81</span><span class="versionCaret" aria-hidden="true">▾</span></summary>
+        <div class="versionChanges">메뉴별 선택 백업·복원 추가 · 전체 백업 유지 · 메뉴별 다운로드 용량 및 조회시간 표시</div>
       </details>
       <div id="autosaveStatus" class="autosaveStatus">최근 자동저장 확인 중…</div>
       <div id="firebaseSyncStatus" class="firebaseSyncStatus">Firebase 연결 대기</div>
       <div class="dataSafetyActions">
         <button id="saveLatestDataBtn" class="btn" type="button">최신자료 저장</button>
-        <button id="downloadBackupDataBtn" class="btn light" type="button">백업 데이터 다운로드</button>
+        <button id="downloadBackupDataBtn" class="btn light" type="button">전체 백업 다운로드</button>
+        <details id="backupCategoryMenu" class="backupCategoryMenu">
+          <summary class="btn light">메뉴별 백업 ▾</summary>
+          <div class="backupCategoryPopover">
+            <div class="backupCategoryTitle">백업할 메뉴 선택</div>
+            <div class="backupCategoryCheckList">
+              <label><input type="checkbox" data-backup-category="sales"> 매출변환</label>
+              <label><input type="checkbox" data-backup-category="tax"> 세금계산서</label>
+              <label><input type="checkbox" data-backup-category="ar" checked> 미수관리</label>
+              <label><input type="checkbox" data-backup-category="rules"> 규칙관리</label>
+              <label><input type="checkbox" data-backup-category="activity"> 작업기록</label>
+            </div>
+            <div class="backupCategoryActions">
+              <button id="selectAllBackupCategoriesBtn" type="button" class="btn light">전체 선택</button>
+              <button id="downloadSelectedBackupDataBtn" type="button" class="btn">선택 메뉴 백업</button>
+            </div>
+            <div class="backupCategoryHelp">선택한 메뉴 자료만 서버에서 읽어 ZIP으로 저장합니다. 전체 5개를 선택하면 전체 백업으로 저장합니다. 복원은 오른쪽 ‘백업파일 복원’에서 ZIP을 선택하면 파일에 포함된 메뉴만 복원합니다. 변환 작업 원본 Excel은 제외되며, 매출비교 수정값·월마감 자료는 포함됩니다.</div>
+          </div>
+        </details>
         <label class="btn light dataSafetyRestoreLabel">백업파일 복원<input id="restoreBackupDataFile" type="file" accept=".zip,.json,application/zip,application/json"></label>
         <button id="restoreLatestSnapshotBtn" class="btn light" type="button">최근 저장본 복원</button>
       </div>
       <div id="dataSafetyStatus" class="dataSafetyStatus">수동 저장본 확인 중…</div>
+      <div id="backupPerformance" class="backupPerformance" aria-live="polite"></div>
     </div>
   </div>
 
@@ -2179,6 +2210,58 @@ const OPERATIONAL_BACKUP_COLLECTIONS=[
   'shinsangCompareWork',
   'shinsangCompareFiles'
 ];
+// v4.81: ZIP 다운로드에 누락되었던 정산/매출비교 작업 상태 5개 저장소도 포함합니다.
+// 서버 '최신자료 저장' 기능은 기존 범위를 유지하며, ZIP 구버전 복원은 구버전 범위만 복원합니다.
+const OPERATIONAL_BACKUP_ZIP_COLLECTIONS=[
+  ...OPERATIONAL_BACKUP_COLLECTIONS,
+  'cashCloseMonths','monthlySalesCompareAdjustments','monthlySalesCompareExclusions',
+  'monthlySalesCompareMerges','purchaseSalesCompareReviews'
+];
+// v4.81: 메뉴별 백업 범위. 공유 settings는 선택 메뉴의 문서만 읽고 복원합니다.
+const OPERATIONAL_BACKUP_CATEGORIES=[
+  {id:'sales',label:'매출변환',collections:[
+    'generalOpeningBalances','generalReceiptActions','generalReceiptTransactions',
+    'generalReceiptCustomerSettings','monthlySalesCompareHistory','monthlySalesCompareFiles',
+    'shinsangCompareHistory','shinsangCompareWork','shinsangCompareFiles',
+    'cashCloseMonths','monthlySalesCompareAdjustments','monthlySalesCompareExclusions',
+    'monthlySalesCompareMerges','purchaseSalesCompareReviews'
+   ],settings:['generalReceipt'],localKeys:['autoecount-ay-monthly-compare-month-v1','autoecount-ay-shinsang-compare-month-v1']},
+  {id:'tax',label:'세금계산서',collections:[
+    'bizRegRequestExclusions','taxInvoiceChecks','taxPurchaseMasters','taxMonthlyBooks'
+   ],settings:['taxGlobalNotes','bizRegConditionalSeed_v307','taxNotesMigration_v326','taxHistory2026_v305','migrationTax202609To202608_v305'],localKeys:['autoecount-ay-tax-list-heights-v1','autoecount-ay-tax-last-month-v1']},
+  {id:'ar',label:'미수관리',collections:[
+    'arHistoryChunks','arWeeks','arWeekChunks','arWeekActions','arCustomerSettings'
+   ],settings:['arHistoryMeta','arTablePresets'],localKeys:['autoecount-ay-ar-last-week-v1','autoecount-ay-ar-filter-v1']},
+  {id:'rules',label:'규칙관리',collections:[
+    'customerMasterChunks','items','itemAliases','customerAliases','vatRules','shinsangDepositAliases'
+   ],settings:['customerMaster'],localKeys:[]},
+  {id:'activity',label:'작업기록',collections:['activityLogs'],settings:[],localKeys:[]}
+];
+function operationalBackupScope(categoryIds=null){
+  const valid=new Map(OPERATIONAL_BACKUP_CATEGORIES.map(c=>[c.id,c]));
+  if(categoryIds!==null&&(!Array.isArray(categoryIds)||!categoryIds.length||categoryIds.some(x=>!valid.has(x))||new Set(categoryIds).size!==categoryIds.length))throw new Error('백업할 메뉴를 올바르게 선택해 주세요.');
+  const full=categoryIds===null||categoryIds.length===OPERATIONAL_BACKUP_CATEGORIES.length;
+  if(full)return {full:true,categoryIds:OPERATIONAL_BACKUP_CATEGORIES.map(x=>x.id),categories:OPERATIONAL_BACKUP_CATEGORIES,collections:[...OPERATIONAL_BACKUP_ZIP_COLLECTIONS],settingsIds:null,localKeys:[...OPERATIONAL_BACKUP_LOCAL_KEYS]};
+  const categories=OPERATIONAL_BACKUP_CATEGORIES.filter(c=>categoryIds.includes(c.id));
+  const names=new Set(categories.flatMap(c=>c.collections));
+  const settingsIds=new Set(categories.flatMap(c=>c.settings));
+  const cols=OPERATIONAL_BACKUP_ZIP_COLLECTIONS.filter(n=>names.has(n)||(n==='settings'&&settingsIds.size>0));
+  return {full:false,categoryIds:categories.map(x=>x.id),categories,collections:cols,settingsIds,localKeys:OPERATIONAL_BACKUP_LOCAL_KEYS.filter(k=>categories.some(c=>c.localKeys.includes(k)))};
+}
+function selectedBackupCategoryIds(){
+  return [...document.querySelectorAll('[data-backup-category]:checked')].map(el=>el.dataset.backupCategory);
+}
+function backupByteText(bytes){const n=Number(bytes)||0;return n>=1048576?(n/1048576).toFixed(1)+'MB':n>=1024?(n/1024).toFixed(0)+'KB':n+'B'}
+function backupTimeText(ms){return ((Number(ms)||0)/1000).toFixed(1)+'초'}
+function showBackupPerformance(manifest){
+  const el=$('backupPerformance');if(!el)return;
+  const metrics=manifest?.metrics;if(!metrics){el.textContent='';return}
+  const groups=(metrics.groups||[]).filter(g=>g&&g.collections>0);
+  const label=manifest.selection?.mode==='partial'?'선택 백업':'전체 백업';
+  const rows=groups.map(g=>`${g.label} ${backupByteText(g.bytes)} · 조회 ${backupTimeText(g.readMs)} (${g.documents.toLocaleString()}건)`);
+  const slow=groups.slice().sort((a,b)=>b.readMs-a.readMs)[0],large=groups.slice().sort((a,b)=>b.bytes-a.bytes)[0];
+  el.textContent=`${label} 분석: ${rows.join(' / ')}${slow?' · 조회 최장 '+slow.label:''}${large?' · 데이터 최대 '+large.label:''}${metrics.zipMs>0?' · ZIP 압축 '+backupTimeText(metrics.zipMs):''}`;
+}
 const OPERATIONAL_BACKUP_LOCAL_KEYS=[
   'autoecount-ay-menu-prefs-v1',
   'autoecount-ay-tax-list-heights-v1',
@@ -2290,6 +2373,14 @@ async function collectOperationalBackupPackage(reason='manual'){
 }
 function backupSummaryText(pkg){
   const c=pkg?.counts||{};
+  if(pkg?.selection?.mode==='partial'){
+    return (pkg.selection.categoryIds||[]).map(id=>{
+      const cat=OPERATIONAL_BACKUP_CATEGORIES.find(x=>x.id===id);
+      if(!cat)return '';
+      const count=cat.collections.reduce((n,k)=>n+Number(c[k]||0),0);
+      return `${cat.label} ${count.toLocaleString()}건`;
+    }).filter(Boolean).join(' · ');
+  }
   const tax=(c.taxMonthlyBooks||0)+(c.taxInvoiceChecks||0);
   return `거래처기준 ${c.customerMasterChunks||0}조각 · 품목 ${c.items||0} · 세금계산서 월자료 ${tax} · 요청제외 ${c.bizRegRequestExclusions||0}`;
 }
@@ -2386,50 +2477,92 @@ function downloadTextFile(text,fileName,type='application/json'){
 // 백업 다운로드 경로는 Firestore 읽기 전용입니다. 기존 데이터/설정에는 쓰지 않습니다.
 const OPERATIONAL_BACKUP_ZIP_SCHEMA=2;
 const OPERATIONAL_BACKUP_PAGE_DOCS=12;
-async function downloadOperationalBackup(reason='백업 데이터 다운로드'){
+async function downloadOperationalBackup(reason='백업 데이터 다운로드',categoryIds=null){
   if(!user)throw new Error('로그인이 필요합니다.');
   if(typeof JSZip==='undefined')throw new Error('ZIP 백업 모듈을 찾지 못했습니다. 페이지를 새로고침해 주세요.');
-  setDataSafetyStatus('운영데이터 ZIP 백업 준비 중…');
+  const scope=operationalBackupScope(categoryIds);
+  const scopeText=scope.full?'전체':scope.categories.map(c=>c.label).join('·');
+  setDataSafetyStatus(`${scopeText} 운영데이터 ZIP 백업 준비 중…`);
   const zip=new JSZip();
   const d=new Date(),stamp=`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}_${String(d.getHours()).padStart(2,'0')}${String(d.getMinutes()).padStart(2,'0')}`;
-  const manifest={schemaVersion:OPERATIONAL_BACKUP_ZIP_SCHEMA,app:'autoecount-ay',format:'operational-backup-zip',appVersion:'v4.74',createdAtIso:d.toISOString(),createdAtMs:d.getTime(),reason,collections:{},counts:{},parts:[],localStorage:{},notes:{scope:'기존 백업 범위의 운영데이터',excluded:'매출변환 작업 원본 파일 및 기존 운영백업 범위 밖 데이터'}};
-  for(const key of OPERATIONAL_BACKUP_LOCAL_KEYS){
+  const manifest={schemaVersion:OPERATIONAL_BACKUP_ZIP_SCHEMA,app:'autoecount-ay',format:'operational-backup-zip',appVersion:'v4.81',createdAtIso:d.toISOString(),createdAtMs:d.getTime(),reason,
+    selection:{mode:scope.full?'full':'partial',categoryIds:scope.categoryIds},
+    collections:{},counts:{},parts:[],localStorage:{},
+    notes:{scope:scope.full?'기존 백업 범위의 전체 운영데이터':'선택한 메뉴의 기존 운영 백업 범위',excluded:'매출변환 작업 원본 Excel/Firestore job 원본 청크와 과거 수동저장본 자체는 제외'},
+    metrics:{collections:{},groups:[],zipMs:0}};
+  for(const key of scope.localKeys){
     try{const v=localStorage.getItem(key);if(v!==null)manifest.localStorage[key]=v}catch(e){}
   }
   let partTotal=0;
-  for(let i=0;i<OPERATIONAL_BACKUP_COLLECTIONS.length;i++){
-    const name=OPERATIONAL_BACKUP_COLLECTIONS[i];
-    let count=0,partIndex=0,lastDoc=null;
-    manifest.collections[name]=[];
-    for(;;){
-      // 문서 ID 순서의 페이지네이션: 저장 범위를 한번에 JS 배열로 만들지 않습니다.
-      let query=userCol(name).orderBy(firebase.firestore.FieldPath.documentId()).limit(OPERATIONAL_BACKUP_PAGE_DOCS);
-      if(lastDoc)query=query.startAfter(lastDoc);
-      const snap=await query.get();
-      if(snap.empty)break;
-      const rows=snap.docs.filter(x=>!(name==='settings'&&x.id==='latestDataSave')).map(x=>({id:x.id,data:backupSerializeValue(x.data()||{})}));
-      if(rows.length){
-        const json=JSON.stringify(rows),file=`collections/${name}/part_${String(partIndex).padStart(5,'0')}.json`;
-        const sha256=await sha256Text(json);
-        zip.file(file,json,{binary:false,compression:'DEFLATE'});
-        manifest.parts.push({collection:name,file,count:rows.length,sha256});
-        manifest.collections[name].push(file);
-        count+=rows.length;partIndex++;partTotal++;
+  // JSON 조각 단위로 저장하여 거대한 문자열/메모리 사용을 피합니다.
+  async function addPart(name,rows,partIndex){
+    if(!rows.length)return;
+    const json=JSON.stringify(rows),file=`collections/${name}/part_${String(partIndex).padStart(5,'0')}.json`;
+    const sha256=await sha256Text(json);
+    zip.file(file,json,{binary:false,compression:'DEFLATE'});
+    manifest.parts.push({collection:name,file,count:rows.length,sha256});
+    manifest.collections[name].push(file);
+    manifest.counts[name]+=rows.length;
+    manifest.metrics.collections[name].bytes+=new TextEncoder().encode(json).byteLength;
+    partTotal++;
+  }
+  for(let i=0;i<scope.collections.length;i++){
+    const name=scope.collections[i];
+    const stat={documents:0,bytes:0,readMs:0,pages:0};
+    manifest.metrics.collections[name]=stat;
+    manifest.collections[name]=[];manifest.counts[name]=0;
+    if(name==='settings'&&!scope.full){
+      // 선택 백업 시 공동 settings의 다른 메뉴 설정은 읽지 않습니다.
+      const ids=[...scope.settingsIds];
+      let rows=[],partIndex=0;
+      for(const id of ids){
+        const t0=performance.now(),snap=await userCol('settings').doc(id).get();
+        stat.readMs+=performance.now()-t0;stat.pages++;
+        if(snap.exists)rows.push({id:snap.id,data:backupSerializeValue(snap.data()||{})});
+        if(rows.length>=OPERATIONAL_BACKUP_PAGE_DOCS){await addPart(name,rows,partIndex++);rows=[]}
       }
-      lastDoc=snap.docs[snap.docs.length-1];
-      setDataSafetyStatus(`백업 데이터 읽는 중… ${i+1}/${OPERATIONAL_BACKUP_COLLECTIONS.length} · ${name} ${count.toLocaleString()}건`);
-      if(snap.size<OPERATIONAL_BACKUP_PAGE_DOCS)break;
+      if(rows.length)await addPart(name,rows,partIndex);
+    }else{
+      let partIndex=0,lastDoc=null;
+      for(;;){
+        let query=userCol(name).orderBy(firebase.firestore.FieldPath.documentId()).limit(OPERATIONAL_BACKUP_PAGE_DOCS);
+        if(lastDoc)query=query.startAfter(lastDoc);
+        const t0=performance.now(),snap=await query.get();
+        stat.readMs+=performance.now()-t0;stat.pages++;
+        if(snap.empty)break;
+        const rows=snap.docs.filter(x=>!(name==='settings'&&x.id==='latestDataSave')).map(x=>({id:x.id,data:backupSerializeValue(x.data()||{})}));
+        await addPart(name,rows,partIndex++);
+        lastDoc=snap.docs[snap.docs.length-1];
+        if(snap.size<OPERATIONAL_BACKUP_PAGE_DOCS)break;
+      }
     }
-    manifest.counts[name]=count;
+    stat.documents=manifest.counts[name];
+    setDataSafetyStatus(`${scopeText} 백업 읽는 중… ${i+1}/${scope.collections.length} · ${name} ${stat.documents.toLocaleString()}건 · ${backupByteText(stat.bytes)} · 서버조회 ${backupTimeText(stat.readMs)}`);
+  }
+  // 메뉴별 데이터 저장소별로 집계합니다. settings는 여러 메뉴가 쓰는 공통 저장소이므로 별도 분리합니다.
+  for(const cat of scope.categories){
+    const cols=cat.collections.filter(n=>scope.collections.includes(n));
+    manifest.metrics.groups.push({id:cat.id,label:cat.label,collections:cols.length,
+      bytes:cols.reduce((sum,n)=>sum+(manifest.metrics.collections[n]?.bytes||0),0),
+      readMs:cols.reduce((sum,n)=>sum+(manifest.metrics.collections[n]?.readMs||0),0),
+      documents:cols.reduce((sum,n)=>sum+(manifest.metrics.collections[n]?.documents||0),0)});
+  }
+  if(scope.collections.includes('settings')){
+    const st=manifest.metrics.collections.settings;
+    manifest.metrics.groups.push({id:'shared',label:'공통설정',collections:1,bytes:st.bytes,readMs:st.readMs,documents:st.documents});
   }
   zip.file('manifest.json',JSON.stringify(manifest));
-  setDataSafetyStatus(`ZIP 압축 중… ${partTotal.toLocaleString()}개 조각 · 원본 데이터 변경 없음`);
+  setDataSafetyStatus(`ZIP 압축 중… ${partTotal.toLocaleString()}개 조각 · 원본 변경 없음`);
+  const zt=performance.now();
   const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE',compressionOptions:{level:3},streamFiles:true});
+  manifest.metrics.zipMs=performance.now()-zt;
+  // ZIP 압축시간은 화면에만 표시되며 내부 manifest에는 압축 전 통계가 저장됩니다.
   const url=URL.createObjectURL(blob),a=document.createElement('a');
-  a.href=url;a.download=`매출자동화_운영데이터백업_${stamp}.zip`;
+  a.href=url;a.download=`매출자동화_${scope.full?'전체백업':scope.categories.map(c=>c.label).join('_')+'_선택백업'}_${stamp}.zip`;
   document.body.appendChild(a);a.click();a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),60000);
-  setDataSafetyStatus(`✓ 백업 ZIP 생성 완료 · ${stamp} · ${partTotal.toLocaleString()}개 조각 · ${backupSummaryText(manifest)} · 다운로드 폴더에서 파일을 확인해 주세요.`,'saved');
+  showBackupPerformance(manifest);
+  setDataSafetyStatus(`✓ ${scopeText} 백업 ZIP 생성 완료 · ${stamp} · ${partTotal.toLocaleString()}개 조각 · ${backupSummaryText(manifest)} · 다운로드 폴더를 확인해 주세요.`,'saved');
   return manifest;
 }
 
@@ -2443,9 +2576,17 @@ async function restoreOperationalBackupArchive(file){
   if(!manifestFile)throw new Error('ZIP 백업에 manifest.json이 없습니다.');
   const manifest=JSON.parse(await manifestFile.async('string'));
   if(manifest.app!=='autoecount-ay'||Number(manifest.schemaVersion)!==OPERATIONAL_BACKUP_ZIP_SCHEMA||manifest.format!=='operational-backup-zip')throw new Error('지원하지 않는 ZIP 백업 형식입니다.');
-  const allowed=new Set(OPERATIONAL_BACKUP_COLLECTIONS),parts=manifest.parts||[],validated=new Map();
+  const isPartial=manifest.selection?.mode==='partial';
+  const scope=operationalBackupScope(isPartial?manifest.selection.categoryIds:null);
+  // v4.80 이전 ZIP에는 추가 5개 저장소가 없으므로 이전 범위만 복원합니다.
+  // 없던 저장소를 빈 것으로 간주해 삭제하지 않습니다.
+  if(!manifest.selection){scope.collections=[...OPERATIONAL_BACKUP_COLLECTIONS]}
+  if(isPartial&&scope.full)throw new Error('선택 백업파일의 메뉴 정보가 올바르지 않습니다.');
+  if(manifest.selection?.mode&&!['full','partial'].includes(manifest.selection.mode))throw new Error('알 수 없는 백업 범위입니다.');
+  const allowed=new Set(scope.collections),parts=manifest.parts||[],validated=new Map(),validatedIds=new Map();
   if(!Array.isArray(parts)||!manifest.collections||!manifest.counts)throw new Error('ZIP 백업 구성 정보가 없습니다.');
-  for(const name of OPERATIONAL_BACKUP_COLLECTIONS)validated.set(name,[]);
+  for(const name of scope.collections){validated.set(name,[]);validatedIds.set(name,new Set())}
+  if(Object.keys(manifest.collections).some(k=>!allowed.has(k))||Object.keys(manifest.counts).some(k=>!allowed.has(k)))throw new Error('선택 범위에 없는 데이터가 백업파일에 포함되어 있습니다.');
   const seenPaths=new Set();
   for(let i=0;i<parts.length;i++){
     const part=parts[i];
@@ -2457,31 +2598,39 @@ async function restoreOperationalBackupArchive(file){
     if((await sha256Text(json))!==part.sha256)throw new Error('백업 조각 손상/해시 불일치: '+part.file);
     const rows=JSON.parse(json);
     if(!Array.isArray(rows)||rows.length!==part.count||rows.some(r=>!r||typeof r.id!=='string'||!r.data||typeof r.data!=='object'))throw new Error('백업 데이터 형식이 올바르지 않습니다: '+part.file);
+    const ids=validatedIds.get(part.collection);
+    for(const r of rows){
+      if(ids.has(r.id))throw new Error('백업파일에 중복 문서가 있습니다: '+part.collection+'/'+r.id);
+      if(isPartial&&part.collection==='settings'&&!scope.settingsIds.has(r.id))throw new Error('선택하지 않은 메뉴의 설정 데이터가 포함되어 있습니다: '+r.id);
+      ids.add(r.id);
+    }
     validated.get(part.collection).push(part.file);
     setDataSafetyStatus(`ZIP 백업 검사 중… ${i+1}/${parts.length}개 조각`);
   }
-  for(const name of OPERATIONAL_BACKUP_COLLECTIONS){
-    const expected=manifest.collections[name];
-    const listed=validated.get(name);
+  for(const name of scope.collections){
+    const expected=manifest.collections[name],listed=validated.get(name);
     if(!Array.isArray(expected)||expected.length!==listed.length||expected.some(p=>!listed.includes(p)))throw new Error(`${name} 백업 조각이 누락되었습니다.`);
-    let count=0;for(const part of parts)if(part.collection===name)count+=Number(part.count||0);
-    if(count!==Number(manifest.counts[name]))throw new Error(`${name} 백업 건수가 일치하지 않습니다.`);
+    if(validatedIds.get(name).size!==Number(manifest.counts[name]))throw new Error(`${name} 백업 건수가 일치하지 않습니다.`);
   }
   const when=new Date(Number(manifest.createdAtMs||0)),whenText=Number.isNaN(when.getTime())?'알 수 없음':when.toLocaleString('ko-KR');
-  if(!confirm(`${file.name}을 복원할까요?\n백업 시각: ${whenText}\n${backupSummaryText(manifest)}\n\n복원하면 현재 운영데이터가 백업 시점으로 변경됩니다. 먼저 복원 직전 현재 상태를 ZIP으로 내려받습니다.`))return false;
+  const area=scope.full?'전체 운영데이터':scope.categories.map(c=>c.label).join('·');
+  if(!confirm(`${file.name}을 복원할까요?\n백업 시각: ${whenText}\n복원 범위: ${area}\n${backupSummaryText(manifest)}\n\n${scope.full?'전체 운영데이터':'선택된 메뉴의 데이터만'} 백업 시점으로 교체합니다. ${scope.full?'':'다른 메뉴는 변경하지 않습니다. '}먼저 복원 직전 현재 상태를 동일한 범위의 ZIP으로 내려받습니다.`))return false;
   if(prompt('복원을 진행하려면 정확히 "복원"이라고 입력해 주세요.')!=='복원')return false;
-  // 사용자가 파일이 저장되었음을 재확인하기 전까지는 기존 Firebase를 변경하지 않습니다.
-  await downloadOperationalBackup('ZIP 복원 직전 자동 백업');
+  await downloadOperationalBackup('ZIP 복원 직전 자동 백업',scope.full?null:scope.categoryIds);
   if(!confirm('복원 직전 백업 ZIP이 실제 다운로드 폴더에 저장되었나요? 파일을 확인하지 않았다면 "취소"를 선택하세요.'))return false;
-  setDataSafetyStatus('백업파일을 Firebase에 복원하는 중…');
-  for(const name of OPERATIONAL_BACKUP_COLLECTIONS){
-    const keep=new Set();
-    for(const partPath of manifest.collections[name]){
-      const rows=JSON.parse(await zip.file(partPath).async('string'));
-      for(const r of rows)keep.add(r.id);
+  setDataSafetyStatus(`${area} 백업파일을 Firebase에 복원하는 중…`);
+  for(const name of scope.collections){
+    const keep=validatedIds.get(name);
+    const col=userCol(name);
+    let existing;
+    if(isPartial&&name==='settings'){
+      // 공유 settings에서는 선택된 메뉴 소유의 문서만 교체합니다.
+      existing=await Promise.all([...scope.settingsIds].map(id=>col.doc(id).get()));
+    }else{
+      existing=(await col.get()).docs;
     }
-    const col=userCol(name),existing=await col.get(),preserve=new Set(name==='settings'?['latestDataSave']:[]);
-    const deletes=existing.docs.filter(d=>!preserve.has(d.id)&&!keep.has(d.id));
+    const preserve=new Set(name==='settings'?['latestDataSave']:[]);
+    const deletes=existing.filter(d=>d.exists!==false&&!preserve.has(d.id)&&!keep.has(d.id));
     for(let p=0;p<deletes.length;p+=200){const batch=db.batch();for(const d of deletes.slice(p,p+200))batch.delete(d.ref);await batch.commit()}
     for(const partPath of manifest.collections[name]){
       const rows=JSON.parse(await zip.file(partPath).async('string'));
@@ -2495,11 +2644,12 @@ async function restoreOperationalBackupArchive(file){
       }
     }
   }
-  for(const key of OPERATIONAL_BACKUP_LOCAL_KEYS){
+  for(const key of scope.localKeys){
     try{if(Object.prototype.hasOwnProperty.call(manifest.localStorage||{},key))localStorage.setItem(key,String(manifest.localStorage[key]))}catch(e){}
   }
   await loadCloudData();await loadLatestDataSaveStatus();
-  setDataSafetyStatus(`✓ ZIP 복원 완료 · 백업시각 ${whenText}`,'saved');
+  showBackupPerformance(manifest);
+  setDataSafetyStatus(`✓ ${area} ZIP 복원 완료 · 백업시각 ${whenText}`,'saved');
   return true;
 }
 async function loadSnapshotPackage(snapshotId){
@@ -2730,6 +2880,8 @@ function updateAuthUI(){
   $('processBtn').disabled=!on||!cloud.ready;
   if($('saveLatestDataBtn'))$('saveLatestDataBtn').disabled=!on;
   if($('downloadBackupDataBtn'))$('downloadBackupDataBtn').disabled=!on;
+  if($('downloadSelectedBackupDataBtn'))$('downloadSelectedBackupDataBtn').disabled=!on;
+  if($('selectAllBackupCategoriesBtn'))$('selectAllBackupCategoriesBtn').disabled=!on;
   if($('restoreLatestSnapshotBtn'))$('restoreLatestSnapshotBtn').disabled=!on;
   if($('restoreBackupDataFile'))$('restoreBackupDataFile').disabled=!on;
   $('authStatus').textContent=on?('로그인됨: '+user.email):'로그인이 필요합니다.';
@@ -13384,6 +13536,17 @@ $('runBalanceCompareBtn').onclick=()=>runCompare('balance');$('runMonthlyCompare
 document.querySelectorAll('[data-cmp-loc]').forEach(b=>b.onclick=()=>{document.querySelectorAll('[data-cmp-loc]').forEach(x=>x.classList.remove('active'));b.classList.add('active');compareState.loc=b.dataset.cmpLoc;renderCompare()});
 $('compareMismatchOnlyBtn').onclick=()=>{compareState.mismatchOnly=!compareState.mismatchOnly;$('compareMismatchOnlyBtn').classList.toggle('active',compareState.mismatchOnly);renderCompare()};$('downloadCompareExcelBtn').onclick=downloadCompareExcel;$('saveLatestDataBtn').onclick=()=>saveManualDataSnapshot().catch(e=>setDataSafetyStatus('저장 실패: '+(e.message||e),'error'));
 $('downloadBackupDataBtn').onclick=()=>downloadOperationalBackup().catch(e=>setDataSafetyStatus('백업 다운로드 실패: '+(e.message||e),'error'));
+$('downloadSelectedBackupDataBtn').onclick=()=>{
+  const ids=selectedBackupCategoryIds();
+  if(!ids.length){alert('백업할 메뉴를 하나 이상 선택해 주세요.');return}
+  downloadOperationalBackup('선택 메뉴 백업',ids).catch(e=>setDataSafetyStatus('메뉴별 백업 다운로드 실패: '+(e.message||e),'error'));
+};
+$('selectAllBackupCategoriesBtn').onclick=()=>{
+  const checks=[...document.querySelectorAll('[data-backup-category]')];
+  const all=checks.every(c=>c.checked);
+  checks.forEach(c=>c.checked=!all);
+  $('selectAllBackupCategoriesBtn').textContent=all?'전체 선택':'전체 해제';
+};
 $('restoreBackupDataFile').addEventListener('change',()=>{const f=$('restoreBackupDataFile').files[0];if(f)restoreOperationalBackupFile(f).catch(e=>{alert(e.message||e);setDataSafetyStatus('복원 실패: '+(e.message||e),'error')});$('restoreBackupDataFile').value=''});
 $('restoreLatestSnapshotBtn').onclick=()=>restoreLatestManualSnapshot().catch(e=>{alert(e.message||e);setDataSafetyStatus('최근 저장본 복원 실패: '+(e.message||e),'error')});
 $('taxCheckMonth').addEventListener('change',()=>{
