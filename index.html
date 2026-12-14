@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>아도라블 매출 자동화 v4.85</title>
+<title>아도라블 매출 자동화 v4.86</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /*!
@@ -801,6 +801,14 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
 @media(max-width:480px){.headTitleRow h1{font-size:18px}.headTitleRow{gap:4px}}
 
 </style>
+<style>
+/* v4.86 미수 날짜: 기존 수기일을 삭제하지 않고 자동/수기 두 계산근거를 명확히 표시 */
+.arDateModeV486{display:inline-flex;align-items:center;gap:5px;padding:5px 7px;border:1px solid #cbd5e1;border-radius:7px;font-size:11px;font-weight:500;white-space:nowrap;cursor:pointer;background:#fff}
+.arDateModeV486 input{margin:0;cursor:pointer}
+.arDateStatusV486{font-size:11px;line-height:1.45;color:#475569;max-width:420px}
+.arDateCompareV486{font-size:10px;color:#6b7280;white-space:nowrap;margin-left:3px}
+.arDateMainV486{display:inline-block}
+</style>
 </head>
 <body>
 <div class="wrap">
@@ -1047,7 +1055,10 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
           <button id="arHiddenColumnsBtn" class="btn light" type="button" onclick="arOpenHiddenColumnsMenu(event)">숨긴 항목 <span id="arHiddenColumnsCount" class="arHiddenCount">0</span></button>
           <span class="arPresetGroup"><button class="btn light" type="button" onclick="arApplyTablePreset('preset1')">설정1</button><button class="arPresetSaveBtn" type="button" onclick="arSaveTablePreset('preset1')" title="현재 열 순서·숨김·너비를 설정1로 저장">저장</button></span>
           <span class="arPresetGroup"><button class="btn light" type="button" onclick="arApplyTablePreset('preset2')">설정2</button><button class="arPresetSaveBtn" type="button" onclick="arSaveTablePreset('preset2')" title="현재 열 순서·숨김·너비를 설정2로 저장">저장</button></span>
+          <label class="arDateModeV486" title="계산된 날짜를 우선 보여주고 기존 수기 수정값은 보조로 표시합니다. 수기 기록은 변경하거나 삭제하지 않습니다."><input id="arAutoDatesV486" type="checkbox" checked>자동계산 날짜 우선 보기</label>
+          <button id="arRecalcDatesV486" class="btn light" type="button" title="현재 저장된 주차를 기존 판매·입금 거래이력으로 다시 분석합니다. 주간정리 결과나 수기수정 기록을 덮어쓰지 않습니다.">저장기록 날짜 재계산</button>
           <button id="arExportAllBtn" class="btn light" type="button">전체 결과 엑셀</button>
+          <span id="arDateStatusV486" role="status" aria-live="polite" class="arDateStatusV486"></span>
           <span id="arExportAllStatus" role="status" aria-live="polite" style="font-size:12px;line-height:1.5;max-width:480px;"></span>
         </div>
       </div>
@@ -2575,7 +2586,7 @@ async function downloadOperationalBackup(reason='백업 데이터 다운로드',
   setDataSafetyStatus(`${scopeText} 운영데이터 ZIP 백업 준비 중…`);
   const zip=new JSZip();
   const d=new Date(),stamp=`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}_${String(d.getHours()).padStart(2,'0')}${String(d.getMinutes()).padStart(2,'0')}`;
-  const manifest={schemaVersion:OPERATIONAL_BACKUP_ZIP_SCHEMA,app:'autoecount-ay',format:'operational-backup-zip',appVersion:'v4.85',createdAtIso:d.toISOString(),createdAtMs:d.getTime(),reason,
+  const manifest={schemaVersion:OPERATIONAL_BACKUP_ZIP_SCHEMA,app:'autoecount-ay',format:'operational-backup-zip',appVersion:'v4.86',createdAtIso:d.toISOString(),createdAtMs:d.getTime(),reason,
     selection:{mode:scope.full?'full':'partial',categoryIds:scope.categoryIds},
     collections:{},counts:{},parts:[],localStorage:{},settingsScopeIds:scope.full?null:[...scope.settingsIds],
     notes:{scope:scope.full?'기존 백업 범위의 전체 운영데이터':'선택한 메뉴의 기존 운영 백업 범위',excluded:'매출변환 작업 원본 Excel/Firestore job 원본 청크, 과거 수동저장본 및 현재 사용하지 않는 미수 거래이력 버전은 제외(서버 데이터는 유지)'},
@@ -15807,7 +15818,87 @@ runArMonday=async function(){
   }
 };
 
+
+/* ===== v4.86 미수관리: 이전 정리기록 날짜 검증·표시 개선 =====
+  1) v4.85는 저장 주차의 자동 계산을 재실행하지만 수기 우선 표시로 겉보기엔 수정이 없는 것처럼 보였음.
+  2) v3.93 이전 수기 선택용 arCellHtml이 v3.91 자동/수기 불일치 배지를 덮어썼던 문제를 해결.
+  3) 자동계산 날짜를 기본 표시하되 기존 수기 날짜를 옆에 비교 표시. 토글로 수기 우선 보기도 가능.
+  4) Firebase 저장 없이 화면상 재계산만 수행. 원본 엑셀은 앱에 따로 동기화된 경우에만 분석에 사용됨.
+*/
+let arAutoFirstDatesV486=true;
+function arDatePairV486(r,field){
+  const isOutstanding=field==='outstanding';
+  const manual=isOutstanding?String(r?.action?.manualOutstanding??'').trim():ymd(r?.action?.manualLastPayment||'');
+  const automatic=isOutstanding?String(r?.outstandingLabel||'').trim():ymd(r?.lastPayment||'');
+  const autoUsable=!!automatic && !(isOutstanding && /^거래이력 부족/.test(automatic));
+  const preferred=arAutoFirstDatesV486 ? (autoUsable?automatic:manual) : (manual||automatic);
+  const source=arAutoFirstDatesV486&&autoUsable?'자동':manual?'수기':'자동';
+  const clean=v=>String(v||'').replace(/[\s~～]/g,'');
+  const different=!!(manual&&automatic&&clean(manual)!==clean(automatic));
+  return {manual,automatic,preferred:preferred||'',source,different,autoUsable};
+}
+const _arCellHtmlV486=arCellHtml;
+arCellHtml=function(r,key,boxKey){
+  if(key!=='lastPayment'&&key!=='outstanding')return _arCellHtmlV486(r,key,boxKey);
+  const isOutstanding=key==='outstanding',p=arDatePairV486(r,key),value=p.preferred||'-';
+  const formatted=isOutstanding?value:(ymd(value)?arShortDateWeekday(ymd(value)):value);
+  const manualPrintable=isOutstanding?p.manual:(p.manual?arShortDate(p.manual):'');
+  const autoPrintable=isOutstanding?p.automatic:(p.automatic?arShortDate(p.automatic):'');
+  const altType=p.source==='자동'?'수기':'자동';
+  const altValue=p.source==='자동'?manualPrintable:autoPrintable;
+  const hint=`${isOutstanding?'미수시작일':'마지막입금일'} · 자동계산 ${autoPrintable||'없음'} · 수기수정 ${manualPrintable||'없음'} · 화면 ${p.source} 우선 · 더블클릭해 수정`;
+  const sub=(p.different&&altValue)?`<span class="arDateCompareV486" title="${escAttr(hint)}">· ${esc(altType)} ${esc(altValue)}</span>`:'';
+  const fallback=(isOutstanding&&!p.autoUsable&&p.manual)?'<span class="arDateCompareV486">· 자동 이력확인</span>':'';
+  const arrow=isOutstanding?(typeof arOutstandingHistoryOptions==='function'?arOutstandingHistoryOptions(r.code):[]):[];
+  const histBtn=isOutstanding&&arrow.length?`<button type="button" class="arOutstandingHistoryBtn" title="이전 수기입력 ${arrow.length}개" onclick="arOpenOutstandingHistory(event,'${escAttr(r.code)}')">▼</button>`:'';
+  return `<span class="arOutstandingWrap"><span class="arEditableValue${p.source==='수기'?' manual':''} arDateMainV486" title="${escAttr(hint)}" ondblclick="arBeginFieldEdit(event,'${escAttr(r.code)}','${key}')">${esc(formatted)}</span>${sub}${fallback}${histBtn}</span>`;
+};
+const _arPlainValueV486=arPlainValue;
+arPlainValue=function(r,key){
+  if(key==='outstanding')return arDatePairV486(r,key).preferred;
+  if(key==='lastPayment')return arDatePairV486(r,key).preferred;
+  return _arPlainValueV486(r,key);
+};
+const _arExportRowObjectV486=arExportRowObject;
+arExportRowObject=function(r){
+  const o=_arExportRowObjectV486(r);
+  const p=arDatePairV486(r,'lastPayment');
+  o.lastPayment=p.preferred&&ymd(p.preferred)?arShortDateWeekday(ymd(p.preferred)):p.preferred;
+  o.outstanding=arDatePairV486(r,'outstanding').preferred;
+  return o;
+};
+window.arRecalcSavedDatesV486=async function(){
+  const status=$('arDateStatusV486'),btn=$('arRecalcDatesV486');
+  if(!arState.activeWeek||!(arState.weekRows||[]).length){if(status)status.textContent='먼저 저장된 정리기록을 선택해 주세요.';return}
+  if(btn)btn.disabled=true;
+  if(status)status.textContent='저장된 거래이력으로 날짜 재계산 중…';
+  try{
+    await new Promise(resolve=>setTimeout(resolve,0));
+    refreshArWeekPayments();
+    const rows=arState.weekRows||[];
+    let manualOutstanding=0,manualLast=0,unmatched=0,disagree=0;
+    for(const r of rows){
+      const a=arDatePairV486(r,'outstanding'),b=arDatePairV486(r,'lastPayment');
+      if(a.manual)manualOutstanding++;
+      if(b.manual)manualLast++;
+      if(!a.autoUsable&&Math.round(Number(r.baseBalance||0))>0)unmatched++;
+      if(a.different||b.different)disagree++;
+    }
+    renderArAll();
+    const scope=arState.historyMeta;
+    const coverage=scope?` · 저장 거래이력 ${arShortDate(scope.minDate)}~${arShortDate(scope.maxDate)}`:' · 저장된 거래이력 정보 없음';
+    if(status)status.textContent=`✓ ${arShortDate(arState.activeWeek)} ${rows.length.toLocaleString()}곳 재계산 · 수기입금 ${manualLast}곳 · 수기미수 ${manualOutstanding}곳 · 자동/수기 불일치 ${disagree}곳${unmatched?` · 판매이력 부족 ${unmatched}곳`:''}${coverage} · 서버 기록 변경 없음`;
+  }catch(err){if(status)status.textContent='날짜 재계산 오류: '+(err?.message||err);console.error('v4.86 날짜 재계산',err)}
+  finally{if(btn)btn.disabled=false}
+};
+
 setupArUI();
+if($('arAutoDatesV486'))$('arAutoDatesV486').addEventListener('change',ev=>{
+  arAutoFirstDatesV486=!!ev.target.checked;
+  if((arState.weekRows||[]).length)renderArAll();
+  if($('arDateStatusV486'))$('arDateStatusV486').textContent=arAutoFirstDatesV486?'자동계산 날짜 우선 표시 · 수기 기록은 보존':'수기 수정 날짜 우선 표시 · 자동 계산값을 함께 표시';
+});
+if($('arRecalcDatesV486'))$('arRecalcDatesV486').addEventListener('click',()=>arRecalcSavedDatesV486());
 setupShinsangCompareUI();
 setupBaseDataGroup();
 setupFixedTopCards();
