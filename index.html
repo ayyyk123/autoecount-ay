@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>아도라블 매출 자동화 v4.83</title>
+<title>아도라블 매출 자동화 v4.85</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /*!
@@ -829,7 +829,7 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
     <div class="headRight">
       <details class="versionDisclosure" id="appVersionDisclosure">
         <summary class="versionSummary" title="버전 변경사항 펼치기"><span id="appVersionLabel">v4.81</span><span class="versionCaret" aria-hidden="true">▾</span></summary>
-        <div class="versionChanges">미수관리 선택백업 속도·화면 응답 개선 · 저장소/페이지별 진행 표시 · 중단 기능 · 기존 백업/복원 호환 유지</div>
+        <div class="versionChanges">미수 거래이력 현재버전만 백업 · 구버전 문서 진단 · 조회 묶음 최적화 · 거래이력 저장부하 완화 · 규칙/수기기록 유지</div>
       </details>
       <div id="autosaveStatus" class="autosaveStatus">최근 자동저장 확인 중…</div>
       <div id="firebaseSyncStatus" class="firebaseSyncStatus">Firebase 연결 대기</div>
@@ -852,7 +852,11 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
               <button id="selectAllBackupCategoriesBtn" type="button" class="btn light">전체 선택</button>
               <button id="downloadSelectedBackupDataBtn" type="button" class="btn">선택 메뉴 백업</button>
             </div>
-            <div class="backupCategoryHelp">선택한 메뉴 자료만 서버에서 읽어 ZIP으로 저장합니다. 전체 5개를 선택하면 전체 백업으로 저장합니다. 복원은 오른쪽 ‘백업파일 복원’에서 ZIP을 선택하면 파일에 포함된 메뉴만 복원합니다. 변환 작업 원본 Excel은 제외되며, 매출비교 수정값·월마감 자료는 포함됩니다.</div>
+            <div class="backupCategoryActions" style="margin-top:7px">
+              <button id="diagnoseArHistoryBtn" type="button" class="btn light">미수 거래이력 가벼운 진단</button>
+            </div>
+            <div id="arHistoryDiagnostics" class="backupCategoryHelp" aria-live="polite" style="white-space:pre-line"></div>
+            <div class="backupCategoryHelp">선택한 메뉴 자료만 서버에서 읽어 ZIP으로 저장합니다. 미수 거래이력은 현재 사용 중인 버전만 백업하고 구버전은 백업에서 제외합니다(서버에서 삭제하지 않음). ‘가벼운 진단’은 실제 거래자료를 다운로드하지 않고 문서 수만 조회합니다. 전체 5개를 선택하면 전체 백업으로 저장합니다. 복원은 오른쪽 ‘백업파일 복원’에서 ZIP을 선택하면 파일에 포함된 메뉴만 복원합니다. 변환 작업 원본 Excel은 제외되며, 매출비교 수정값·월마감 자료는 포함됩니다.</div>
           </div>
         </details>
         <label class="btn light dataSafetyRestoreLabel">백업파일 복원<input id="restoreBackupDataFile" type="file" accept=".zip,.json,application/zip,application/json"></label>
@@ -989,7 +993,7 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
     <div class="arHero">
       <div>
         <h2>미수관리</h2>
-        <p>잔액파일의 금액을 기준으로 미수거래처를 정리하고, 판매·입금 이력에서 <b>마지막 입금일</b>, <b>미수 시작일</b>, <b>SAMPLE 잔액</b>을 찾아 표시합니다.<br>창고/남평화와 SAMPLE 잔액을 분리하고, 신상마켓·600원 미만/마이너스 잔액·별표 확인대상은 별도 박스로 정리합니다. 각 박스의 열 필터와 드래그 순서변경을 그대로 엑셀 저장에 활용할 수 있습니다.</p>
+        <p>잔액파일의 금액을 기준으로 미수거래처를 정리하고, 판매·입금 이력에서 <b>마지막 입금일</b>, <b>미수 시작일</b>, <b>SAMPLE 잔액</b>을 찾아 표시합니다.<br>창고/남평화와 SAMPLE 잔액을 분리하고, 신상마켓·600원 미만/마이너스 잔액·별표 확인대상은 별도 박스로 정리합니다. 각 박스의 열 필터와 드래그 순서변경을 그대로 엑셀 저장에 활용할 수 있습니다. 미수시작일 계산은 잔액파일의 기존 미수와 그 후 판매분을 구분합니다.</p>
       </div>
       <div id="arHistoryStatus" class="arHistoryStatus">로그인 후 저장된 판매·입금 이력을 불러옵니다.</div>
     </div>
@@ -1021,11 +1025,13 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
         <div class="arField"><label>저장된 정리기록</label><select id="arWeekSelect"><option value="">저장된 정리기록 없음</option></select></div>
         <button id="arLoadWeekBtn" class="btn light" type="button">선택 기록 불러오기</button>
         <button id="arDeleteWeekBtn" class="btn danger" type="button">선택 기록 삭제</button>
+        <button id="arCompactWeeksBtnV484" class="btn light" type="button" title="최근 주간정리 2건과 현재기준 1건만 보관하고 과거 결과 스냅샷을 삭제합니다. 거래이력·고객설정·수기기록은 유지합니다.">지난 정리결과 경량화</button>
         <button id="arSyncHistoryBtn" class="btn light" type="button">판매·입금 자료 동기화</button>
         <button id="arRunBtn" class="btn" type="button">미수 자동정리</button>
       </div>
       <div class="arNotice"><strong>10/19 이후 월요일 기준:</strong> 잔액파일 + 당일 입금으로 주간 대상을 시작합니다. 이후 <b>판매/반품은 입금요일 지정 거래처만</b>, <b>입금은 창고·입금요일 지정·남평화 모두</b> 반영합니다. 기존 신상마켓·600원 미만·0원·마이너스/상계·못받음·1천원 미만 이월 규칙은 유지됩니다.</div>
       <div id="arRunStatus" class="arNotice"></div>
+      <div class="hint" style="margin-top:7px">미수자료 보관: 판매·입금 거래이력과 신상마켓·600원 미만·입금요일·못받음·거래처별 설정은 유지합니다. 주차별 결과는 ‘지난 정리결과 경량화’를 처음 실행할 때 동의한 이후 최근 주간 2건·현재기준 1건만 자동 유지합니다. 예전 결과표는 경량화 후 불러올 수 없습니다. 수기 변경 기록은 삭제하지 않습니다.</div>
     </div>
 
     <div id="arSummary" class="arSummary">
@@ -2233,7 +2239,7 @@ const OPERATIONAL_BACKUP_CATEGORIES=[
    ],settings:['taxGlobalNotes','bizRegConditionalSeed_v307','taxNotesMigration_v326','taxHistory2026_v305','migrationTax202609To202608_v305'],localKeys:['autoecount-ay-tax-list-heights-v1','autoecount-ay-tax-last-month-v1']},
   {id:'ar',label:'미수관리',collections:[
     'arHistoryChunks','arWeeks','arWeekChunks','arWeekActions','arCustomerSettings'
-   ],settings:['arHistoryMeta','arTablePresets'],localKeys:['autoecount-ay-ar-last-week-v1','autoecount-ay-ar-filter-v1']},
+   ],settings:['arHistoryMeta','arTablePresets','arRetentionV484'],localKeys:['autoecount-ay-ar-last-week-v1','autoecount-ay-ar-filter-v1']},
   {id:'rules',label:'규칙관리',collections:[
     'customerMasterChunks','items','itemAliases','customerAliases','vatRules','shinsangDepositAliases'
    ],settings:['customerMaster'],localKeys:[]},
@@ -2262,7 +2268,11 @@ function showBackupPerformance(manifest){
   const label=manifest.selection?.mode==='partial'?'선택 백업':'전체 백업';
   const rows=groups.map(g=>`${g.label} ${backupByteText(g.bytes)} · 조회 ${backupTimeText(g.readMs)} (${g.documents.toLocaleString()}건)`);
   const slow=groups.slice().sort((a,b)=>b.readMs-a.readMs)[0],large=groups.slice().sort((a,b)=>b.bytes-a.bytes)[0];
-  el.textContent=`${label} 분석: ${rows.join(' / ')}${slow?' · 조회 최장 '+slow.label:''}${large?' · 데이터 최대 '+large.label:''}${metrics.zipMs>0?' · ZIP 압축 '+backupTimeText(metrics.zipMs):''}`;
+  const storageNames={arHistoryChunks:'판매·입금 거래이력',arWeeks:'주간 정리 목록',arWeekChunks:'주간 결과표',arWeekActions:'수기 체크·메모',arCustomerSettings:'거래처별 규칙·설정'};
+  const storages=Object.entries(metrics.collections||{}).filter(([k])=>k!=='settings');
+  const topSlow=storages.slice().sort((a,b)=>b[1].readMs-a[1].readMs)[0];
+  const topLarge=storages.slice().sort((a,b)=>b[1].bytes-a[1].bytes)[0];
+  el.textContent=`${label} 분석: ${rows.join(' / ')}${slow?' · 메뉴 조회 최장 '+slow.label:''}${topSlow?' · 저장소 조회 최장 '+(storageNames[topSlow[0]]||topSlow[0])+' '+backupTimeText(topSlow[1].readMs):''}${topLarge?' · 저장소 데이터 최대 '+(storageNames[topLarge[0]]||topLarge[0])+' '+backupByteText(topLarge[1].bytes):''}${metrics.zipMs>0?' · ZIP 압축 '+backupTimeText(metrics.zipMs):''}`;
 }
 const OPERATIONAL_BACKUP_LOCAL_KEYS=[
   'autoecount-ay-menu-prefs-v1',
@@ -2480,10 +2490,67 @@ function downloadTextFile(text,fileName,type='application/json'){
 const OPERATIONAL_BACKUP_ZIP_SCHEMA=2;
 const OPERATIONAL_BACKUP_PAGE_DOCS=12;
 // v4.82: 대용량 미수거래 이력은 페이지를 작게 읽어 UI/메모리 급증을 완화합니다.
-const OPERATIONAL_BACKUP_AR_PAGE_DOCS=4;
+const OPERATIONAL_BACKUP_AR_PAGE_DOCS=16;  // v4.85: 현재 버전 이력만 16개 단위로 조회해 왕복 횟수 감소
+const OPERATIONAL_BACKUP_AR_WEEK_PAGE_DOCS=6;
+// v4.85: 백업 완료 보고서의 거래이력 통계. 실제 데이터는 별도의 상주 배열로 복사하지 않는다.
+async function backupActiveArHistoryInfo(){
+  const snap=await userCol('settings').doc('arHistoryMeta').get();
+  if(!snap.exists){
+    // 메타가 사라졌는데 이력 문서만 남은 손상/이행 상태에서는 무조건 빈 백업을 만들지 않는다.
+    const probe=await userCol('arHistoryChunks').limit(1).get();
+    if(!probe.empty)throw new Error('미수 거래이력 메타가 없으나 서버에 이력 문서가 있습니다. 백업을 중단했습니다. 미수 거래이력 진단으로 확인해 주세요.');
+    return {version:'',expectedRows:0,salesCount:0,paymentCount:0};
+  }
+  const data=snap.data()||{},version=String(data.version||'');
+  if(!version)throw new Error('현재 미수 거래이력의 버전 정보가 비어 있습니다. 안전을 위해 백업을 중단했습니다.');
+  const salesCount=Number(data.salesCount),paymentCount=Number(data.paymentCount);
+  if(!Number.isSafeInteger(salesCount)||!Number.isSafeInteger(paymentCount)||salesCount<0||paymentCount<0)
+    throw new Error('미수 거래이력 건수 정보가 올바르지 않습니다. 안전을 위해 백업을 중단했습니다.');
+  return {version,expectedRows:salesCount+paymentCount,salesCount,paymentCount};
+}
+async function backupArHistoryCount(query){
+  // Firestore 집계 쿼리는 실제 거래 160건이 담긴 문서를 다운로드하지 않는다.
+  if(typeof query.count!=='function')throw new Error('현재 브라우저의 Firebase SDK가 문서 수 집계(count)를 지원하지 않습니다. 전체 데이터를 불러오지 않고 진단을 중단합니다.');
+  const snap=await query.count().get(),count=Number(snap.data()?.count);
+  if(!Number.isSafeInteger(count)||count<0)throw new Error('서버에서 정확한 문서 수를 받지 못했습니다.');
+  return count;
+}
+async function diagnoseArHistoryV485(){
+  const btn=$('diagnoseArHistoryBtn'),el=$('arHistoryDiagnostics');
+  if(!user){alert('로그인 후 진단해 주세요.');return}
+  if(btn)btn.disabled=true;
+  if(el)el.textContent='현재/과거 거래이력 문서 수 확인 중… 거래자료 다운로드 없음';
+  try{
+    const t0=performance.now();
+    const metaSnap=await userCol('settings').doc('arHistoryMeta').get();
+    const meta=metaSnap.exists?(metaSnap.data()||{}):null;
+    const version=String(meta?.version||'');
+    const col=userCol('arHistoryChunks');
+    // count() 결과는 거래자료 페이로드를 전송하지 않으며 서버에 쓰기도 하지 않는다.
+    const [total,active,weeks,weekChunks,actions,customers]=await Promise.all([
+      backupArHistoryCount(col),
+      version?backupArHistoryCount(col.where('version','==',version)):Promise.resolve(0),
+      backupArHistoryCount(userCol('arWeeks')),
+      backupArHistoryCount(userCol('arWeekChunks')),
+      backupArHistoryCount(userCol('arWeekActions')),
+      backupArHistoryCount(userCol('arCustomerSettings'))
+    ]);
+    if(active>total)throw new Error('현재 버전 문서 수가 전체보다 많습니다. 결과를 다시 확인해 주세요.');
+    const stale=total-active;
+    const text=`미수 거래이력: 전체 ${total.toLocaleString()}문서 / 현재 사용 ${active.toLocaleString()}문서 / 이전·미사용 ${stale.toLocaleString()}문서
+주간 정리목록 ${weeks.toLocaleString()}문서 · 주간 결과표 ${weekChunks.toLocaleString()}문서 · 수기 체크/메모 ${actions.toLocaleString()}문서 · 거래처별 설정 ${customers.toLocaleString()}문서
+현재 이력 ${Number(meta?.salesCount||0).toLocaleString()}건 판매 + ${Number(meta?.paymentCount||0).toLocaleString()}건 입금 · 진단 ${(performance.now()-t0)/1000<0.1?'<0.1':((performance.now()-t0)/1000).toFixed(1)}초
+백업은 현재 ${active.toLocaleString()}문서만 포함 · 오래된 문서는 서버에서 삭제하지 않음`;
+    if(el)el.textContent=text;
+    setDataSafetyStatus('✓ 미수 거래이력 진단 완료 · 현재 '+active.toLocaleString()+'문서 / 과거 '+stale.toLocaleString()+'문서 · 서버 데이터 변경 없음','saved');
+  }catch(e){
+    if(el)el.textContent='진단 실패: '+(e?.message||e);
+    setDataSafetyStatus('미수 거래이력 진단 실패: '+(e?.message||e),'error');
+  }finally{if(btn)btn.disabled=false}
+}
 let operationalBackupRunning=false;
 let operationalBackupCancelRequested=false;
-function backupPageSizeFor(name){return (name==='arHistoryChunks'||name==='arWeekChunks')?OPERATIONAL_BACKUP_AR_PAGE_DOCS:OPERATIONAL_BACKUP_PAGE_DOCS}
+function backupPageSizeFor(name){return name==='arHistoryChunks'?OPERATIONAL_BACKUP_AR_PAGE_DOCS:name==='arWeekChunks'?OPERATIONAL_BACKUP_AR_WEEK_PAGE_DOCS:OPERATIONAL_BACKUP_PAGE_DOCS}
 function backupThrowIfCanceled(){
   if(operationalBackupCancelRequested){const e=new Error('사용자가 백업을 중단했습니다. 서버 자료는 변경되지 않았습니다.');e.code='BACKUP_CANCELLED';throw e}
 }
@@ -2508,14 +2575,17 @@ async function downloadOperationalBackup(reason='백업 데이터 다운로드',
   setDataSafetyStatus(`${scopeText} 운영데이터 ZIP 백업 준비 중…`);
   const zip=new JSZip();
   const d=new Date(),stamp=`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}_${String(d.getHours()).padStart(2,'0')}${String(d.getMinutes()).padStart(2,'0')}`;
-  const manifest={schemaVersion:OPERATIONAL_BACKUP_ZIP_SCHEMA,app:'autoecount-ay',format:'operational-backup-zip',appVersion:'v4.83',createdAtIso:d.toISOString(),createdAtMs:d.getTime(),reason,
+  const manifest={schemaVersion:OPERATIONAL_BACKUP_ZIP_SCHEMA,app:'autoecount-ay',format:'operational-backup-zip',appVersion:'v4.85',createdAtIso:d.toISOString(),createdAtMs:d.getTime(),reason,
     selection:{mode:scope.full?'full':'partial',categoryIds:scope.categoryIds},
-    collections:{},counts:{},parts:[],localStorage:{},
-    notes:{scope:scope.full?'기존 백업 범위의 전체 운영데이터':'선택한 메뉴의 기존 운영 백업 범위',excluded:'매출변환 작업 원본 Excel/Firestore job 원본 청크와 과거 수동저장본 자체는 제외'},
+    collections:{},counts:{},parts:[],localStorage:{},settingsScopeIds:scope.full?null:[...scope.settingsIds],
+    notes:{scope:scope.full?'기존 백업 범위의 전체 운영데이터':'선택한 메뉴의 기존 운영 백업 범위',excluded:'매출변환 작업 원본 Excel/Firestore job 원본 청크, 과거 수동저장본 및 현재 사용하지 않는 미수 거래이력 버전은 제외(서버 데이터는 유지)'},
     metrics:{collections:{},groups:[],zipMs:0}};
   for(const key of scope.localKeys){
     try{const v=localStorage.getItem(key);if(v!==null)manifest.localStorage[key]=v}catch(e){}
   }
+  // v4.85: 최신 거래이력 버전만 안전하게 백업. 서버에 오래된 버전이 남아 있어도 읽지 않는다.
+  const arHistoryInfo=scope.collections.includes('arHistoryChunks')?await backupActiveArHistoryInfo():null;
+  if(arHistoryInfo){manifest.metrics.arHistory={version:arHistoryInfo.version,expectedRows:arHistoryInfo.expectedRows,archivedRows:0,activeOnly:true}}
   let partTotal=0;
   // JSON 조각 단위로 저장하여 거대한 문자열/메모리 사용을 피합니다.
   async function addPart(name,rows,partIndex){
@@ -2556,12 +2626,24 @@ async function downloadOperationalBackup(reason='백업 데이터 다운로드',
       let partIndex=0,lastDoc=null;
       for(;;){
         backupThrowIfCanceled();
-        let query=userCol(name).orderBy(firebase.firestore.FieldPath.documentId()).limit(backupPageSizeFor(name));
+        // 미수 거래이력은 settings/arHistoryMeta.version으로 실제 로딩되는 데이터만 조회.
+        // 구버전이나 중도 실패 때 남은 문서를 전부 읽는 기존 병목을 제거한다.
+        if(name==='arHistoryChunks'&&!arHistoryInfo?.version)break;
+        let query=userCol(name);
+        if(name==='arHistoryChunks')query=query.where('version','==',arHistoryInfo.version);
+        query=query.orderBy(firebase.firestore.FieldPath.documentId()).limit(backupPageSizeFor(name));
         if(lastDoc)query=query.startAfter(lastDoc);
         const t0=performance.now(),snap=await query.get();
         stat.readMs+=performance.now()-t0;stat.pages++;
         if(snap.empty)break;
         const rows=snap.docs.filter(x=>!(name==='settings'&&x.id==='latestDataSave')).map(x=>({id:x.id,data:backupSerializeValue(x.data()||{})}));
+        if(name==='arHistoryChunks'){
+          for(const row of rows){
+            if(String(row.data.version||'')!==arHistoryInfo.version||!Array.isArray(row.data.rows))
+              throw new Error('미수 거래이력 버전/형식 검증 실패: '+row.id);
+            manifest.metrics.arHistory.archivedRows+=row.data.rows.length;
+          }
+        }
         await addPart(name,rows,partIndex++);
         lastDoc=snap.docs[snap.docs.length-1];
         setDataSafetyStatus(`${scopeText} 백업 읽는 중… ${i+1}/${scope.collections.length} · ${name} ${manifest.counts[name].toLocaleString()}건 · ${backupByteText(stat.bytes)} · ${stat.pages}회 조회`);
@@ -2571,6 +2653,8 @@ async function downloadOperationalBackup(reason='백업 데이터 다운로드',
       }
     }
     stat.documents=manifest.counts[name];
+    if(name==='arHistoryChunks'&&manifest.metrics.arHistory.archivedRows!==arHistoryInfo.expectedRows)
+      throw new Error(`미수 거래이력 일부가 누락되어 백업을 중단했습니다. 정상 ${arHistoryInfo.expectedRows.toLocaleString()}건 / 실제 ${manifest.metrics.arHistory.archivedRows.toLocaleString()}건. 서버 원본은 변경되지 않았습니다.`);
     setDataSafetyStatus(`${scopeText} 백업 읽는 중… ${i+1}/${scope.collections.length} · ${name} ${stat.documents.toLocaleString()}건 · ${backupByteText(stat.bytes)} · 서버조회 ${backupTimeText(stat.readMs)}`);
   }
   // 메뉴별 데이터 저장소별로 집계합니다. settings는 여러 메뉴가 쓰는 공통 저장소이므로 별도 분리합니다.
@@ -2584,6 +2668,13 @@ async function downloadOperationalBackup(reason='백업 데이터 다운로드',
   if(scope.collections.includes('settings')){
     const st=manifest.metrics.collections.settings;
     manifest.metrics.groups.push({id:'shared',label:'공통설정',collections:1,bytes:st.bytes,readMs:st.readMs,documents:st.documents});
+  }
+  if(arHistoryInfo){
+    // 백업 도중 다른 PC가 새 입금 자료를 동기화했다면 구/신버전이 섞인 ZIP을 만들지 않는다.
+    const after=await userCol('settings').doc('arHistoryMeta').get();
+    const latest=after.exists?(after.data()||{}):null;
+    if(String(latest?.version||'')!==arHistoryInfo.version||Number(latest?.salesCount||0)+Number(latest?.paymentCount||0)!==arHistoryInfo.expectedRows)
+      throw new Error('백업 진행 중 다른 PC에서 미수 거래이력이 갱신되어 중단했습니다. 다시 백업해 주세요.');
   }
   zip.file('manifest.json',JSON.stringify(manifest));
   backupThrowIfCanceled();
@@ -2674,8 +2765,12 @@ async function restoreOperationalBackupArchive(file){
     const col=userCol(name);
     let existing;
     if(isPartial&&name==='settings'){
-      // 공유 settings에서는 선택된 메뉴 소유의 문서만 교체합니다.
-      existing=await Promise.all([...scope.settingsIds].map(id=>col.doc(id).get()));
+      // v4.85 백업은 저장 대상 설정 문서 ID를 manifest에 명시한다.
+      // 구버전 메뉴별 ZIP에 없던 arRetentionV484 설정은 복원할 때 임의 삭제하지 않는다.
+      const priorIds=Array.isArray(manifest.settingsScopeIds)?manifest.settingsScopeIds:
+        [...scope.settingsIds].filter(id=>id!=='arRetentionV484');
+      if(priorIds.some(id=>!scope.settingsIds.has(id)))throw new Error('백업의 설정 문서 범위가 올바르지 않습니다.');
+      existing=await Promise.all(priorIds.map(id=>col.doc(id).get()));
     }else{
       existing=(await col.get()).docs;
     }
@@ -2931,6 +3026,7 @@ function updateAuthUI(){
   if($('saveLatestDataBtn'))$('saveLatestDataBtn').disabled=!on;
   if($('downloadBackupDataBtn'))$('downloadBackupDataBtn').disabled=!on;
   if($('downloadSelectedBackupDataBtn'))$('downloadSelectedBackupDataBtn').disabled=!on;
+  if($('diagnoseArHistoryBtn'))$('diagnoseArHistoryBtn').disabled=!on;
   if($('selectAllBackupCategoriesBtn'))$('selectAllBackupCategoriesBtn').disabled=!on;
   if($('restoreLatestSnapshotBtn'))$('restoreLatestSnapshotBtn').disabled=!on;
   if($('restoreBackupDataFile'))$('restoreBackupDataFile').disabled=!on;
@@ -13043,11 +13139,35 @@ function parseArBalanceFile(wb){
 }
 
 async function saveArHistory(){
-  if(!user)return;const version=String(Date.now()),all=[...arState.sales.map(x=>({t:'s',...x})),...arState.payments.map(x=>({t:'p',...x}))],CHUNK=160;
-  for(let p=0;p<all.length;p+=CHUNK){const idx=Math.floor(p/CHUNK),id=`${version}_${String(idx).padStart(5,'0')}`;await userCol('arHistoryChunks').doc(id).set({version,index:idx,rows:all.slice(p,p+CHUNK)});}
+  if(!user)return;
+  const previousVersion=String(arState.historyMeta?.version||'');
+  const version=String(Date.now()),all=[...arState.sales.map(x=>({t:'s',...x})),...arState.payments.map(x=>({t:'p',...x}))],CHUNK=160,WRITE_BATCH=8;
+  const col=userCol('arHistoryChunks');
+  // v4.85: 데이터 저장 요청을 8문서 단위로 묶되 원본이 모두 기록되기 전에는 최신 버전을 교체하지 않는다.
+  for(let p=0;p<all.length;p+=CHUNK*WRITE_BATCH){
+    const batch=db.batch();
+    for(let k=p;k<Math.min(all.length,p+CHUNK*WRITE_BATCH);k+=CHUNK){
+      const idx=Math.floor(k/CHUNK),id=`${version}_${String(idx).padStart(5,'0')}`;
+      batch.set(col.doc(id),{version,index:idx,rows:all.slice(k,k+CHUNK)});
+    }
+    await batch.commit();
+    if(p%(CHUNK*WRITE_BATCH*4)===0)await backupYieldToBrowser();
+  }
   const dates=all.map(x=>x.date).filter(Boolean).sort();const meta={version,salesCount:arState.sales.length,paymentCount:arState.payments.length,minDate:dates[0]||'',maxDate:dates[dates.length-1]||'',updatedAtMs:Date.now(),updatedAt:firebase.firestore.FieldValue.serverTimestamp()};
   await userCol('settings').doc('arHistoryMeta').set(meta,{merge:true});arState.historyMeta={...meta,updatedAt:null};
-  try{const old=await userCol('arHistoryChunks').get();const del=old.docs.filter(d=>String(d.data()?.version||'')!==version);for(let p=0;p<del.length;p+=350){const b=db.batch();for(const d of del.slice(p,p+350))b.delete(d.ref);await b.commit()}}catch(e){console.warn('미수 이력 이전청크 정리 실패',e)}
+  // 이전 전체 컬렉션 .get()는 모든 옛 문서를 브라우저에 올려 메모리 부담을 일으켰음.
+  // 직전 사용 버전만 최대 20문서씩 삭제한다. 그 외 구버전/고아 문서는 자동 삭제하지 않는다.
+  if(previousVersion&&previousVersion!==version){
+    try{
+      for(;;){
+        const snap=await col.where('version','==',previousVersion).limit(20).get();
+        if(snap.empty)break;
+        const batch=db.batch();for(const d of snap.docs)batch.delete(d.ref);
+        await batch.commit();
+        await backupYieldToBrowser();
+      }
+    }catch(e){console.warn('미수 이전 버전 청크 정리 실패(현재 데이터는 보존됨)',e)}
+  }
   renderArHistoryStatus();
 }
 async function syncArHistoryFromSelected(salesFiles,paymentFiles){
@@ -13079,8 +13199,17 @@ function arPaymentDayNumber(text){text=norm(text);if(/요일답장필요/.test(t
 function arHasScheduledPaymentDay(text){return arPaymentDayNumber(text)!==null}
 function arSampleLabel(x){if(!x)return '';const base=x.full&&!x.uncertain?`SAMPLE ${arMoney(x.amount)}`:`SAMPLE 포함 ${arMoney(x.amount)}`;return x.generalAmount>0?`${base} / 일반 ${arMoney(x.generalAmount)}`:base}
 function arTransactionsFor(code,cutoff){const sales=arState.sales.filter(x=>x.code===code&&x.date<=cutoff),payments=arState.payments.filter(x=>x.code===code&&x.date<=cutoff);return {sales,payments}}
-function arLastPayment(code,through){const p=arState.payments.filter(x=>x.code===code&&x.date<=through).sort((a,b)=>b.date.localeCompare(a.date));return p[0]?.date||''}
-function arEstimateOutstandingStart(code,target,cutoff){
+function arLastPayment(code,through){
+  // 수금보고서의 실제 양수 입금만 마지막입금일로 취급한다. 반제/취소 음수는 제외.
+  const key=norm(code),limit=ymd(through)||'99999999';
+  let last='';
+  for(const p of arState.payments||[]){
+    if(norm(p.code)!==key||!ymd(p.date)||p.date>limit||Number(p.amount||0)<=0)continue;
+    if(!last||p.date>last)last=p.date;
+  }
+  return last;
+}
+function arEstimateOutstandingStart(code,target,cutoff,options={}){
   target=Math.max(0,Math.round(Number(target||0)));
   if(target<=0)return {label:'',exact:true,date:'',diff:0};
 
@@ -13095,7 +13224,7 @@ function arEstimateOutstandingStart(code,target,cutoff){
   // 따라서 과거 이력 시작 전 기초잔액을 억지로 만들어 5월 같은 오래된 날짜를
   // 남기는 대신, 현재 잔액만큼 최근 매출을 거꾸로 채워 가장 오래된 남은 매출일을 찾는다.
   const sales=(arState.sales||[])
-    .filter(x=>norm(x.code)===code&&x.date&&x.date<=cutoff&&Number(x.amount||0)>0)
+    .filter(x=>norm(x.code)===code&&x.date&&x.date<=cutoff&&Number(x.amount||0)>0&&!(options.excludeCutoffPositive&&x.date===cutoff)&&(!options.minDate||x.date>=options.minDate))
     .map(x=>({
       date:x.date,
       amount:Math.max(0,Math.round(Number(x.amount||0))),
@@ -13193,7 +13322,7 @@ function arReconcileWeeklyBase(b,cutoff){
 }
 function arClassifyRow(b,runDate,cutoff,mode='weekly'){
   const setting=arState.customerSettings.get(norm(b.code))||{},paymentDay=norm(b.paymentDay||setting.paymentDay),location=arLocationFrom(b),permanentExclude=!!setting.permanentExclude;
-  const currentMode=mode==='current',recon=currentMode?{fileBalance:Math.round(b.balance||0),balance:Math.round(b.balance||0),adjustment:0,applied:false,start:''}:arReconcileWeeklyBase(b,cutoff),baseBalance=Math.round(recon.balance),latest=arLatestHistoryDate()||runDate,relief=currentMode?{paymentTotal:0,returnTotal:0,total:0}:arResolutionProgress(b.code,cutoff,baseBalance,latest),weekPaid=Math.round(relief.paymentTotal||0),weekReturned=Math.round(relief.returnTotal||0),remaining=Math.max(0,baseBalance-Math.round(relief.total||0)),lastPayment=arLastPayment(b.code,cutoff),est=arEstimateOutstandingStart(b.code,baseBalance,cutoff),sample=arFindSampleMatch(b.code,baseBalance,cutoff,est.date);
+  const currentMode=mode==='current',recon=currentMode?{fileBalance:Math.round(b.balance||0),balance:Math.round(b.balance||0),adjustment:0,applied:false,start:''}:arReconcileWeeklyBase(b,cutoff),baseBalance=Math.round(recon.balance),latest=arLatestHistoryDate()||runDate,relief=currentMode?{paymentTotal:0,returnTotal:0,total:0}:arResolutionProgress(b.code,cutoff,baseBalance,latest),weekPaid=Math.round(relief.paymentTotal||0),weekReturned=Math.round(relief.returnTotal||0),remaining=Math.max(0,baseBalance-Math.round(relief.total||0)),lastPayment=arLastPayment(b.code,cutoff),est=arEstimateOutstandingStart(b.code,baseBalance,cutoff,{excludeCutoffPositive:mode==='weekly'}),sample=arFindSampleMatch(b.code,baseBalance,cutoff,est.date);
   const fileDiff=(b.carryover==null||b.periodSales==null||b.periodReceipts==null)?null:Math.round((b.carryover+b.periodSales-b.periodReceipts)-Math.round(Number(b.balance||0)));
   let status='contact',reason=currentMode?'현재 기준 미수잔액 남음':'전주 미수잔액 남음';const samplePrefix=sample?`${arSampleLabel(sample)} · `:'';
   if(baseBalance<=0){status='excluded';reason='미수잔액 없음'}
@@ -13538,6 +13667,7 @@ function setupArUI(){
   if($('arRunBtn'))$('arRunBtn').onclick=()=>runArMonday().catch(e=>alert(e.message||e));
   if($('arLoadWeekBtn'))$('arLoadWeekBtn').onclick=()=>loadArWeek($('arWeekSelect').value).catch(e=>alert(e.message||e));
   if($('arDeleteWeekBtn'))$('arDeleteWeekBtn').onclick=()=>deleteArWeek($('arWeekSelect').value).catch(e=>alert(e.message||e));
+  if($('arCompactWeeksBtnV484'))$('arCompactWeeksBtnV484').onclick=()=>arCompactWeeksV484().catch(e=>alert(e.message||e));
   if($('arExportAllBtn'))$('arExportAllBtn').onclick=()=>exportArAllExcel();
   renderArAll();
 }
@@ -13596,6 +13726,7 @@ $('downloadSelectedBackupDataBtn').onclick=()=>{
   if(!ids.length){alert('백업할 메뉴를 하나 이상 선택해 주세요.');return}
   downloadOperationalBackup('선택 메뉴 백업',ids).catch(e=>backupFailureMessage(e,'메뉴별 백업 다운로드 실패'));
 };
+$('diagnoseArHistoryBtn').onclick=()=>diagnoseArHistoryV485();
 $('selectAllBackupCategoriesBtn').onclick=()=>{
   const checks=[...document.querySelectorAll('[data-backup-category]')];
   const all=checks.every(c=>c.checked);
@@ -13879,12 +14010,63 @@ async function arPrepareWeeklyContext(runDate,rows){
     }
   }
   // 연속등장 주차는 월요일 주간정리끼리 정확히 7일 간격일 때만 증가한다.
-  const counts=new Map(rows.map(r=>[norm(r.code),1])),active=new Set(counts.keys());let expected=runDate;
-  for(const meta of weeklyPrior){if(!active.size)break;if(arDateDiffDays(meta.runDate,expected)!==7)break;const prevRows=await arLoadWeekRowsRaw(meta),set=new Set(prevRows.map(r=>norm(r.code)));for(const code of [...active]){if(set.has(code))counts.set(code,(counts.get(code)||1)+1);else active.delete(code)}expected=meta.runDate;}
+  // 이전 주 결과의 연속횟수 자체를 사용하므로 오래된 주간 결과를 정리해도 'n주째'가 유지된다.
+  const counts=new Map(rows.map(r=>[norm(r.code),1]));
+  const prevWeekly=weeklyPrior[0];
+  if(prevWeekly&&arDateDiffDays(prevWeekly.runDate,runDate)===7){
+    const priorRows=await arLoadWeekRowsRaw(prevWeekly);
+    for(const old of priorRows){const code=norm(old.code);if(counts.has(code))counts.set(code,Math.max(1,Number(old.consecutiveWeeks||1))+1)}
+  }
   for(const r of rows)r.consecutiveWeeks=counts.get(norm(r.code))||1;
   return {rows,carryPatches};
 }
 async function arApplyCarryPatches(weekKey,patches){if(!patches?.length)return;const current=arState.actions;for(const {code,patch} of patches){const prev=current.get(norm(code))||{},next={...prev};if(patch.reviewStatus==='need'&&!prev.reviewStatus)Object.assign(next,{reviewStatus:'need',reviewedBalance:null,reviewReturnToList:false,reviewCompletedAtMs:null,reviewAutoCarry:true,reviewCarryFromWeek:patch.reviewCarryFromWeek});if(patch.shipStatus==='X'&&!prev.shipStatus)Object.assign(next,{shipStatus:'X',shipAutoCarry:true,shipCarryFromWeek:patch.shipCarryFromWeek});if(JSON.stringify(next)===JSON.stringify(prev))continue;next.weekKey=weekKey;next.code=norm(code);next.updatedAtMs=Date.now();current.set(norm(code),next);await userCol('arWeekActions').doc(safeId(`${weekKey}|${norm(code)}`)).set({...next,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});}refreshArWeekPayments();renderArAll();}
+
+// v4.84: 주간 결과 보관 최적화. 거래이력과 개인별 규칙은 삭제하지 않는다.
+// 과거 주차 스냅샷(arWeeks/arWeekChunks)만 정리하고,
+// arWeekActions(수기날짜/미완료 체크/메모) 및 arCustomerSettings은 보존한다.
+const AR_RETENTION_DOC_V484='arRetentionV484';
+function arRetainedWeeksV484(weeks){
+  const weekly=(weeks||[]).filter(x=>x?.weekKey&&x.mode!=='current').sort((a,b)=>String(b.runDate||'').localeCompare(String(a.runDate||''))).slice(0,2);
+  const current=(weeks||[]).filter(x=>x?.weekKey&&x.mode==='current').sort((a,b)=>String(b.runDate||'').localeCompare(String(a.runDate||''))).slice(0,1);
+  const keep=new Set([...weekly,...current].map(x=>String(x.weekKey)));
+  if(arState.activeWeek)keep.add(String(arState.activeWeek));
+  return {keep,remove:(weeks||[]).filter(x=>x?.weekKey&&!keep.has(String(x.weekKey)))};
+}
+async function arPruneSnapshotsV484(){
+  if(!user)return 0;
+  await loadArWeeksIndex();
+  const plan=arRetainedWeeksV484(arState.weeks);
+  let count=0;
+  for(const w of plan.remove){
+    // 오래된 결과의 임시/주차 메타만 정리. 수기 체크·날짜와 고객 규칙은 보존.
+    const snap=await userCol('arWeekChunks').where('weekKey','==',w.weekKey).get();
+    const refs=[...snap.docs.map(d=>d.ref),userCol('arWeeks').doc(safeId(w.weekKey))];
+    for(let i=0;i<refs.length;i+=350){const batch=db.batch();for(const ref of refs.slice(i,i+350))batch.delete(ref);await batch.commit()}
+    count++;
+  }
+  if(count)await loadArWeeksIndex();
+  return count;
+}
+async function arPruneIfEnabledV484(){
+  if(!user)return 0;
+  const snap=await userCol('settings').doc(AR_RETENTION_DOC_V484).get();
+  if(!snap.exists||snap.data()?.enabled!==true)return 0;
+  return arPruneSnapshotsV484();
+}
+window.arCompactWeeksV484=async function(){
+  if(!user){alert('로그인이 필요합니다.');return}
+  await loadArWeeksIndex();
+  const plan=arRetainedWeeksV484(arState.weeks);
+  const details=`현재 저장된 정리 결과 ${arState.weeks.length}건 / 삭제할 예전 결과 ${plan.remove.length}건`;
+  if(!confirm(`지난 정리결과를 경량화할까요?\n\n${details}\n\n최근 주간정리 2건과 현재기준 1건만 남기고 지난 결과표는 삭제합니다.\n판매·입금 거래이력, 신상마켓·600원 미만 규칙, 거래처별 설정과 수기 체크/날짜 기록은 삭제하지 않습니다.\n\n앞으로 새 정리 후에도 이 보관 개수가 자동 적용됩니다.`))return;
+  arSetLoading(true,'지난 미수 정리결과 경량화 중…');
+  try{
+    const removed=await arPruneSnapshotsV484();
+    await userCol('settings').doc(AR_RETENTION_DOC_V484).set({enabled:true,keepWeekly:2,keepCurrent:1,updatedAtMs:Date.now(),updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
+    if($('arRunStatus'))$('arRunStatus').textContent=`✓ 오래된 정리결과 ${removed}건 정리 완료 · 거래이력·규칙·수기날짜는 보존 · 이후 자동 경량화 적용`;
+  }catch(e){alert('경량화 실패: '+(e.message||e))}finally{arSetLoading(false)}
+};
 
 // 음수 잔액도 저장하고, 전주 미완료 별표/출고X를 자동이월하며 연속등장을 계산
 runArMonday=async function(){
@@ -13895,6 +14077,8 @@ runArMonday=async function(){
     const parsed=parseArBalanceFile(await readWb(arSelectedFiles.balance)),runObj=arDateObj(runDate),mode=(runObj&&runObj.getDay()===1)?'weekly':'current',cutoff=mode==='weekly'?arPrevSunday(runDate):runDate,targets=parsed.rows;let rows=targets.map(b=>arClassifyRow(b,runDate,cutoff,mode)),carryPatches=[];
     if(mode==='weekly'){const ctx=await arPrepareWeeklyContext(runDate,rows);rows=ctx.rows;carryPatches=ctx.carryPatches}else for(const r of rows)r.consecutiveWeeks=1;
     await saveArWeekBase(runDate,cutoff,rows,parsed.periodText,mode);if(mode==='weekly'&&carryPatches.length)await arApplyCarryPatches(runDate,carryPatches);
+    // 첫 경량화에 동의한 계정만 오래된 주차 결과를 자동 정리한다.
+    try{await arPruneIfEnabledV484()}catch(err){console.warn('미수 주간결과 경량화 지연(원본 보존)',err)}
     const modeLabel=mode==='weekly'?'월요일 주간정리':'현재기준 정리',neg=rows.filter(x=>Number(x.baseBalance||0)<0).length;
     await safeLogActivity('미수관리',mode==='weekly'?'월요일 미수 자동정리':'현재기준 미수 자동정리',`${arYmdToIso(runDate)} · ${rows.length.toLocaleString()}곳 · ${arMoney(rows.reduce((s,x)=>s+Number(x.baseBalance||0),0))}`,`남평화 ${rows.filter(x=>x.location==='nampyeonghwa').length}곳 · 일반/창고 ${rows.filter(x=>x.location==='warehouse').length}곳 · 입금요일 지정 ${rows.filter(x=>arHasScheduledPaymentDay(x.paymentDay)).length}곳 · 마이너스 ${neg}곳`,`arweek:${runDate}`);
     $('arRunStatus').innerHTML=`✓ ${arYmdToIso(runDate)} ${modeLabel} 완료 · ${rows.length.toLocaleString()}곳 · 0원/소액/마이너스 별도목록 유지 · 마이너스 ${neg.toLocaleString()}곳${mode==='weekly'&&carryPatches.length?` · 전주 미완료 상태 ${carryPatches.length.toLocaleString()}건 자동이월`:''}`;
@@ -14241,7 +14425,11 @@ function arHasManualField(r,field){
   if(field==='sample')return a.manualSample!=null&&String(a.manualSample)!=='';
   return false;
 }
-function arDisplayLastPaymentYmd(r){return arHasManualField(r,'lastPayment')?norm(r.action.manualLastPayment):norm(r.lastPayment||'')}
+function arDisplayLastPaymentYmd(r){
+  const manual=ymd(r?.action?.manualLastPayment||''),automatic=ymd(r?.lastPayment||'');
+  // 자동원본의 양수 입금이 더 최신이면 자동값을 우선한다. 저장된 수기값은 보존.
+  return automatic&&(!manual||automatic>=manual)?automatic:manual;
+}
 function arDisplayOutstanding(r){return arHasManualField(r,'outstanding')?String(r.action.manualOutstanding):String(r.outstandingLabel||'')}
 function arDisplaySampleText(r){
   if(arHasManualField(r,'sample'))return String(r.action.manualSample);
@@ -14340,11 +14528,18 @@ const _arCellHtml391=arCellHtml;
 arCellHtml=function(r,key,boxKey){
   if(key==='lastPayment'){
     const y=arDisplayLastPaymentYmd(r),txt=y?arShortDateWeekday(y):'-';
-    return `<span class="arEditableValue${arHasManualField(r,'lastPayment')?' manual':''}" title="더블클릭해서 마지막입금일 수정 · 10/13처럼 직접 입력 · 빈값 저장 시 자동값 복귀" ondblclick="arBeginFieldEdit(event,'${escAttr(r.code)}','lastPayment')">${esc(txt)}</span>`;
+    const manual=ymd(r?.action?.manualLastPayment||''),automatic=ymd(r?.lastPayment||''),different=!!(manual&&automatic&&manual!==automatic),autoNewer=!!(different&&automatic>manual);
+    const source=autoNewer?'자동갱신':manual&&manual>=automatic?'수기':'자동';
+    const hint=`${source} · 원본입금 ${automatic?arShortDate(automatic):'없음'} · 기존 수기 ${manual?arShortDate(manual):'없음'} · 더블클릭하여 수정`;
+    return `<span class="arEditableValue${manual&&!autoNewer?' manual':''}" title="${escAttr(hint)}" ondblclick="arBeginFieldEdit(event,'${escAttr(r.code)}','lastPayment')">${esc(txt)}</span>${different?`<span class="arManualBadge" title="${escAttr(hint)}">${autoNewer?'자동갱신':'수기·불일치'}</span>`:''}`;
   }
   if(key==='outstanding'){
     const txt=arDisplayOutstanding(r)||'-';
-    return `<span class="arEditableValue${arHasManualField(r,'outstanding')?' manual':''}" title="더블클릭해서 미수시작일 수정 · 빈값 저장 시 자동값 복귀" ondblclick="arBeginFieldEdit(event,'${escAttr(r.code)}','outstanding')">${esc(txt)}</span>`;
+    const manual=String(r?.action?.manualOutstanding||'').trim(),automatic=String(r?.outstandingLabel||'').trim();
+    const clean=v=>String(v||'').replace(/[\s~～]/g,'');
+    const different=!!(manual&&automatic&&clean(manual)!==clean(automatic));
+    const hint=`미수시작일 · 자동 추정: ${automatic||'없음'} · 수기기록: ${manual||'없음'} · 잔액파일 기준으로 재계산`;
+    return `<span class="arEditableValue${manual?' manual':''}" title="${escAttr(hint)}" ondblclick="arBeginFieldEdit(event,'${escAttr(r.code)}','outstanding')">${esc(txt)}</span>${different?`<span class="arManualBadge" title="${escAttr(hint)}">자동 ${esc(automatic)}</span>`:''}`;
   }
   if(key==='sample')return arSampleCell(r);
   return _arCellHtml391(r,key,boxKey);
@@ -14484,7 +14679,7 @@ refreshArWeekPayments=function(){
     // v4.51: 과거 저장 주차도 잔액 기준으로 미수시작일 자동 재계산.
     // 수기수정값은 arDisplayOutstanding()에서 action.manualOutstanding이 우선하므로 보존된다.
     if(!r.carriedOnly&&target>0){
-      const est=arEstimateOutstandingStart(r.code,target,r.cutoff||r.runDate||latest);
+      const est=arEstimateOutstandingStart(r.code,target,r.cutoff||r.runDate||latest,{excludeCutoffPositive:r.mode==='weekly'});
       r.outstandingLabel=est.label;
       r.outstandingExact=est.exact;
       r.outstandingDate=est.date;
@@ -15345,7 +15540,27 @@ async function arV459RegisterSalesIntervals(intervals){
 const _refreshArWeekPayments459=refreshArWeekPayments;
 refreshArWeekPayments=function(){
   _refreshArWeekPayments459();const latest=arLatestHistoryDate()||'99999999';
-  for(const r of arState.weekRows||[]){if(!arIsSimpleRowV459(r))continue;const calc=arV459CalcRow(r,latest);r.v459AddedSales=calc.addedSales;r.v459Returned=calc.returned;r.v459SalesNet=calc.salesNet;r.v459CurrentBalance=calc.current;r.runDatePaid=calc.paid;r.runDateReturned=calc.returned;r.runDateAddedSales=calc.addedSales;r.runDateRelief=Math.round(calc.paid+calc.returned);r.runDateResolved=r.v459TrackingEligible===true&&calc.current<=0;r.runDatePartial=r.v459TrackingEligible===true&&!r.runDateResolved&&calc.current>0&&(calc.paid>0||calc.returned>0);r.paymentCompletedDate=calc.completedDate||'';r.resolutionCompletedDate=calc.completedDate||'';r.resolutionCause=calc.paid>0&&calc.returned>0?'입금+반품':calc.paid>0?'입금':calc.returned>0?'반품':'';r.weekPaid=calc.paid;r.weekReturned=calc.returned;r.remaining=Math.max(0,calc.current);r.lastPayment=arLastPayment(r.code,latest)||r.lastPaymentAtCutoff||'';if(!r.lastPaymentAtCutoff)r.lastPaymentAtCutoff=arLastPayment(r.code,r.cutoff);if(calc.current>0&&r.v459TrackingEligible===true){const through=arHasScheduledPaymentDay(r.paymentDay)?latest:(r.cutoff||latest),est=arEstimateOutstandingStart(r.code,calc.current,through);r.outstandingLabel=est.label;r.outstandingExact=est.exact;r.outstandingDate=est.date;r.outstandingDiff=est.diff}else if(calc.current<=0){r.outstandingLabel='';r.outstandingExact=true;r.outstandingDate='';r.outstandingDiff=0}r.paidCandidate=arIsResolved(r)}
+  for(const r of arState.weekRows||[]){if(!arIsSimpleRowV459(r))continue;const calc=arV459CalcRow(r,latest);r.v459AddedSales=calc.addedSales;r.v459Returned=calc.returned;r.v459SalesNet=calc.salesNet;r.v459CurrentBalance=calc.current;r.runDatePaid=calc.paid;r.runDateReturned=calc.returned;r.runDateAddedSales=calc.addedSales;r.runDateRelief=Math.round(calc.paid+calc.returned);r.runDateResolved=r.v459TrackingEligible===true&&calc.current<=0;r.runDatePartial=r.v459TrackingEligible===true&&!r.runDateResolved&&calc.current>0&&(calc.paid>0||calc.returned>0);r.paymentCompletedDate=calc.completedDate||'';r.resolutionCompletedDate=calc.completedDate||'';r.resolutionCause=calc.paid>0&&calc.returned>0?'입금+반품':calc.paid>0?'입금':calc.returned>0?'반품':'';r.weekPaid=calc.paid;r.weekReturned=calc.returned;r.remaining=Math.max(0,calc.current);r.lastPayment=arLastPayment(r.code,latest)||r.lastPaymentAtCutoff||'';if(!r.lastPaymentAtCutoff)r.lastPaymentAtCutoff=arLastPayment(r.code,r.cutoff);if(calc.current>0&&r.v459TrackingEligible===true){
+    // 잔액파일은 일요일 반품까지 반영, 일요일 양수 판매는 미반영.
+    // 기존 미수에서 미결제분이 남아 있으면 그 날짜를 신규 일요일 매출보다 우선한다(FIFO).
+    const base=Math.max(0,Math.round(Number(r.fileBaseBalance??r.baseBalance??0)));
+    const relief=Math.max(0,Math.round(Number(calc.paid||0)+Number(calc.returned||0)));
+    const oldRemaining=Math.max(0,Math.min(base,base-relief));
+    let est;
+    if(oldRemaining>0){
+      est=arEstimateOutstandingStart(r.code,oldRemaining,r.cutoff,{excludeCutoffPositive:true});
+      r.outstandingSourceV484='잔액파일 기존 미수';
+    }else{
+      // 기존 미수가 모두 해소된 경우에만 이후 반영된 신규 양수 판매의 시작일을 찾는다.
+      est=arEstimateOutstandingStart(r.code,calc.current,latest,{minDate:r.cutoff});
+      r.outstandingSourceV484='잔액파일 이후 신규 매출';
+    }
+    r.outstandingLabel=est.label;r.outstandingExact=est.exact;r.outstandingDate=est.date;r.outstandingDiff=est.diff;
+  }else if(calc.current>0){
+    const remain=Math.max(0,Math.round(Number(r.baseBalance||0)-Number(calc.paid||0)-Number(calc.returned||0)));
+    const est=arEstimateOutstandingStart(r.code,remain||calc.current,r.cutoff,{excludeCutoffPositive:true});
+    r.outstandingLabel=est.label;r.outstandingExact=est.exact;r.outstandingDate=est.date;r.outstandingDiff=est.diff;r.outstandingSourceV484='잔액파일 기존 미수';
+  }else{r.outstandingLabel='';r.outstandingExact=true;r.outstandingDate='';r.outstandingDiff=0;r.outstandingSourceV484=''}r.paidCandidate=arIsResolved(r)}
 };
 
 const _arDisplayCurrentBalance459=arDisplayCurrentBalance;
