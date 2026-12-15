@@ -142,6 +142,20 @@ window.CASH_RECEIPT_TEMPLATE_B64 = "0M8R4KGxGuEAAAAAAAAAAAAAAAAAAAAAPgADAP7/CQAG
   .workTabBtn.active{background:#fff;color:#0f172a;box-shadow:0 1px 5px rgba(15,23,42,.12)}
   .workTabBtn small{display:block;font-size:10px;font-weight:650;color:#94a3b8;margin-top:2px}
   .workTabBtn.active small{color:#64748b}
+  /* 매출변환 하위 탭(일일 변환 · 현금영수증 · 전체 보기) */
+  .salesSubTabs{
+    display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:10px 0 4px;padding:4px;
+    border:1px solid #e2e8f0;border-radius:11px;background:#fff
+  }
+  .salesSubTabBtn{
+    border:0;border-radius:8px;background:transparent;padding:7px 13px;
+    font-size:13px;font-weight:900;color:#64748b;cursor:pointer;text-align:left
+  }
+  .salesSubTabBtn small{display:block;font-size:10px;font-weight:650;color:#94a3b8;margin-top:1px}
+  .salesSubTabBtn:hover{background:#f8fafc}
+  .salesSubTabBtn.active{background:#eff6ff;color:#1d4ed8;box-shadow:inset 0 0 0 1px #bfdbfe}
+  .salesSubTabBtn.active small{color:#3b82f6}
+  .salesSubTabsNote{margin-left:auto;padding:0 8px;font-size:10px;font-weight:650;color:#94a3b8;line-height:1.4}
   .workTabHidden{display:none!important}
   .taxCheckMainBox{position:relative}
   .taxMonthLoadingBanner{
@@ -682,7 +696,7 @@ window.CASH_RECEIPT_TEMPLATE_B64 = "0M8R4KGxGuEAAAAAAAAAAAAAAAAAAAAAPgADAP7/CQAG
   .shinsangHowto{margin:8px 0 10px;padding:9px 10px;border:1px solid #c7d2fe;border-radius:9px;background:#eef2ff;font-size:11px;line-height:1.55;color:#3730a3}
   .shinsangReviewCell{min-width:105px;text-align:center}.shinsangReviewCheck{display:inline-flex;align-items:center;gap:5px;font-size:10px;font-weight:800;white-space:nowrap}.shinsangReviewCheck input{width:15px;height:15px}.shinsangReviewMemo{width:100%;min-width:150px;max-width:240px;padding:5px 6px!important;font-size:10px!important;border-radius:6px!important}.shinsangConfirmedAmount{width:105px!important;min-width:105px!important;padding:5px 6px!important;font-size:10px!important;text-align:right;font-variant-numeric:tabular-nums}.shinsangAmountNeed{font-size:9px;color:#dc2626;font-weight:800;margin-top:2px;white-space:nowrap}.shinsangAutoAmount{font-size:9px;color:#15803d;margin-top:2px;white-space:nowrap}.shinsangTable tr.reviewDone td{background:#f0fdf4}.shinsangReviewSaved{font-size:9px;color:#15803d;margin-top:2px}.shinsangHistoryExpanded{margin-top:8px}.shinsangHistoryDetail{padding:10px;border:1px solid #dbeafe;border-radius:9px;background:#fff;text-align:left;font-size:10px;line-height:1.45;overflow:hidden}.shinsangHistoryDetailHead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px}.shinsangHistoryDetailTableWrap{width:100%;overflow:auto;max-height:360px;border:1px solid #e2e8f0;border-radius:7px}.shinsangHistoryDetail table{width:100%;min-width:760px;border-collapse:collapse;font-size:10px}.shinsangHistoryDetail th,.shinsangHistoryDetail td{padding:5px 7px;position:static;vertical-align:top}.shinsangHistoryDetail th{white-space:nowrap;background:#f8fafc;position:sticky;top:0;z-index:1}.shinsangHistoryDetail .memo{white-space:pre-wrap;min-width:150px}.shinsangHistoryDetail .shinsangMoney{white-space:nowrap;text-align:right}.shinsangHistoryProgress{color:#4338ca;font-weight:800}
   .genericFileUi{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px;max-width:100%}.genericFileChip{display:inline-flex;align-items:center;gap:5px;max-width:280px;padding:4px 6px;border:1px solid #dbe2ea;border-radius:999px;background:#f8fafc;font-size:10px;color:#475569}.genericFileChip .gfname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.genericFileChip button{border:0;background:transparent;color:#64748b;cursor:pointer;padding:0 1px;font-size:14px;line-height:1}.genericFileChip button:hover{color:#dc2626}.filePickLabel.fileDragReady{border-style:dashed}.filePickLabel.fileDragReady::after{content:'↧';font-size:11px;color:#6366f1}.filePickLabel.fileDragOver,.genericDropTarget.fileDragOver{outline:2px dashed #6366f1;outline-offset:2px;background:#eef2ff!important}.genericDropTarget{transition:.12s}
-  @media(max-width:900px){.arSetupGrid{flex-direction:column}.arSummary{grid-template-columns:repeat(2,1fr)}.arHero{flex-direction:column}.arHistoryStatus{text-align:left}.arAssigneeGrid{grid-template-columns:1fr}.workTabs{overflow-x:auto}.workTabBtn{min-width:160px}}
+  @media(max-width:900px){.arSetupGrid{flex-direction:column}.arSummary{grid-template-columns:repeat(2,1fr)}.arHero{flex-direction:column}.arHistoryStatus{text-align:left}.arAssigneeGrid{grid-template-columns:1fr}.workTabs{overflow-x:auto}.workTabBtn{min-width:160px}.salesSubTabs{flex-wrap:nowrap;overflow-x:auto}.salesSubTabBtn{flex:0 0 auto}.salesSubTabsNote{display:none}}
 
 
   /* ===== v3.46 통합 규칙관리 ===== */
@@ -902,11 +916,15 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
   <div id="workTabs" class="workTabs">
     <button id="salesWorkTabBtn" class="workTabBtn active" type="button" data-work-tab="sales" onclick="applyWorkTab('sales',true)">
       매출변환
-      <small>변환 · 현금영수증 · 월마감 · 거래처 비교</small>
+      <small>일일 변환 · 현금영수증</small>
     </button>
     <button id="taxWorkTabBtn" class="workTabBtn" type="button" data-work-tab="tax" onclick="applyWorkTab('tax',true)">
       세금계산서
-      <small>사업자등록증 · 유의사항 · 월별 매입/매출 정리</small>
+      <small>사업자등록증 · 유의사항 · 월별 정리 · 거래처 금액 비교</small>
+    </button>
+    <button id="expenseWorkTabBtn" class="workTabBtn" type="button" data-work-tab="expense" onclick="applyWorkTab('expense',true)">
+      경비정리
+      <small>매장 현금 월마감 · 사입비 정산</small>
     </button>
     <button id="arWorkTabBtn" class="workTabBtn" type="button" data-work-tab="ar" onclick="applyWorkTab('ar',true)">
       미수관리
@@ -1102,6 +1120,22 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
       </div>
       <div id="arResultTable" class="arResultBoxes"><div class="jobEmpty">미수 자동정리를 실행하면 결과가 표시됩니다.</div></div>
     </div>
+  </div>
+
+  <div id="salesSubTabs" class="salesSubTabs" role="tablist" aria-label="매출변환 하위 탭">
+    <button class="salesSubTabBtn active" type="button" role="tab" data-sub-tab="daily" onclick="applySalesSubTab('daily',true)">
+      일일 변환
+      <small>기초자료 · 업로드/변환 · 검수 · 사입비 대조</small>
+    </button>
+    <button class="salesSubTabBtn" type="button" role="tab" data-sub-tab="receipt" onclick="applySalesSubTab('receipt',true)">
+      현금영수증
+      <small>일괄발급 대상 · 일반- 거래처 원장</small>
+    </button>
+    <button class="salesSubTabBtn" type="button" role="tab" data-sub-tab="all" onclick="applySalesSubTab('all',true)">
+      전체 보기
+      <small>한 화면에 모두 펼쳐 보기</small>
+    </button>
+    <span class="salesSubTabsNote">하위 탭은 화면만 나누며 저장된 자료·계산 결과는 그대로 유지됩니다.</span>
   </div>
 
   <div id="baseDataGroup" class="baseDataGroup">
@@ -11905,6 +11939,7 @@ function expandMenu(id){
   if(id==='vatPending'||id==='issues')return expandReviewItem(id);
   const p=menuBoard.querySelector(`:scope > .menuPanel[data-menu-id="${CSS.escape(id)}"]`);
   if(!p)return null;
+  openPanelTab(p);
   p.classList.remove('source-hidden');
   setMenuCollapsed(p,false,false);
   return p;
@@ -12558,37 +12593,86 @@ setupPurchaseSlipCheck();
 
 
 const WORK_TAB_KEY='autoecount-ay-work-tab-v1';
+const SALES_SUB_TAB_KEY='autoecount-ay-sales-sub-tab-v1';
+const WORK_TABS=['sales','tax','expense','ar','rules','activity'];
+const SALES_SUB_TABS=['daily','receipt','all'];
+// 메뉴 패널이 속한 최상위 탭과 매출변환 하위 탭
+const MENU_PANEL_WORK_TAB={taxInvoiceCheck:'tax',shinsangCompare:'tax',amountCompare:'tax',cashClose:'expense'};
+const MENU_PANEL_SALES_SUB={receipt:'receipt',generalLedger:'receipt'};
 let activeWorkTab='sales';
+let activeSalesSubTab='daily';
 let taxMonthLoadSeq=0;
 const MENU_PREF_KEY='autoecount-ay-menu-prefs-v1';
 const MENU_DEFAULT_ORDER=[
-  'jobs','reviewGroup','receipt','generalLedger','cashClose','amountCompare','taxInvoiceCheck','shinsangCompare','vatAuto','results'
+  'jobs','reviewGroup','receipt','generalLedger','vatAuto','results','taxInvoiceCheck','shinsangCompare','amountCompare','cashClose'
 ];
 const REVIEW_DEFAULT_ORDER=['vatPending','issues'];
 let menuBoard=null;
 let reviewBoard=null;
 let menuSaveTimer=null;
 
+function menuPanelWorkTab(panel){return (panel&&panel.dataset&&panel.dataset.workTab)||'sales'}
+function menuPanelSalesSub(panel){return (panel&&panel.dataset&&panel.dataset.salesSubTab)||'daily'}
+function isMenuPanelVisibleInTab(panel,tab,sub){
+  if(menuPanelWorkTab(panel)!==tab)return false;
+  if(tab!=='sales')return true;
+  const s=sub||activeSalesSubTab;
+  return s==='all'||menuPanelSalesSub(panel)===s;
+}
+function syncSalesSubTabButtons(){
+  document.querySelectorAll('[data-sub-tab]').forEach(btn=>{
+    btn.classList.toggle('active',btn.dataset.subTab===activeSalesSubTab);
+  });
+}
+function applySalesSubTab(sub,save=true){
+  activeSalesSubTab=SALES_SUB_TABS.includes(sub)?sub:'daily';
+  if(save){try{localStorage.setItem(SALES_SUB_TAB_KEY,activeSalesSubTab)}catch(e){}}
+  applySalesTabVisibility();
+}
+function applySalesTabVisibility(){
+  const onSales=activeWorkTab==='sales';
+  const showDaily=onSales&&activeSalesSubTab!=='receipt';
+  const bar=$('salesSubTabs');
+  if(bar){
+    bar.classList.toggle('workTabHidden',!onSales);
+    syncSalesSubTabButtons();
+  }
+  const base=$('baseDataGroup');
+  if(base)base.classList.toggle('workTabHidden',!showDaily);
+  const slip=$('purchaseSlipCheckSection');
+  if(slip)slip.classList.toggle('workTabHidden',!showDaily);
+  if(menuBoard){
+    for(const p of menuBoard.querySelectorAll(':scope > .menuPanel')){
+      p.classList.toggle('workTabHidden',!isMenuPanelVisibleInTab(p,activeWorkTab,activeSalesSubTab));
+    }
+  }
+}
+function openPanelTab(panel){
+  if(!panel)return;
+  const tab=menuPanelWorkTab(panel);
+  if(tab!==activeWorkTab)applyWorkTab(tab,true);
+  if(tab==='sales'){
+    const sub=menuPanelSalesSub(panel);
+    if(activeSalesSubTab!=='all'&&activeSalesSubTab!==sub)applySalesSubTab(sub,true);
+  }
+}
 
 function applyWorkTab(tab,save=true){
-  tab=['sales','tax','ar','rules','activity'].includes(tab)?tab:'sales';
+  tab=WORK_TABS.includes(tab)?tab:'sales';
   activeWorkTab=tab;
   document.querySelectorAll('[data-work-tab]').forEach(btn=>{
     btn.classList.toggle('active',btn.dataset.workTab===tab);
   });
 
-  const base=$('baseDataGroup');
-  if(base)base.classList.toggle('workTabHidden',tab!=='sales');
   const toolbar=$('menuToolbar');
   if(toolbar)toolbar.classList.toggle('workTabHidden',tab!=='sales');
-  const purchaseSlipArea=$('purchaseSlipCheckSection');
-  if(purchaseSlipArea)purchaseSlipArea.classList.toggle('workTabHidden',tab!=='sales');
   const arArea=$('arWorkArea');
   if(arArea)arArea.classList.toggle('workTabHidden',tab!=='ar');
   const rulesArea=$('rulesWorkArea');
   if(rulesArea)rulesArea.classList.toggle('workTabHidden',tab!=='rules');
   const activityArea=$('activityWorkArea');
   if(activityArea)activityArea.classList.toggle('workTabHidden',tab!=='activity');
+  applySalesTabVisibility();
   if(tab==='activity')renderActivityHistory();
   if(tab==='rules'){
     try{renderRulesDashboard()}
@@ -12599,23 +12683,20 @@ function applyWorkTab(tab,save=true){
     }
   }
 
-  if(menuBoard){
-    for(const p of menuBoard.querySelectorAll(':scope > .menuPanel')){
-      const target=p.dataset.workTab||'sales';
-      p.classList.toggle('workTabHidden',target!==tab);
-    }
-  }
   if(save){
     try{localStorage.setItem(WORK_TAB_KEY,tab)}catch(e){}
   }
 }
 function setupWorkTabs(){
   // v3.47: 탭 클릭은 각 버튼의 inline onclick으로도 직접 연결해 초기화 중 다른 모듈 오류가 있어도 탭 전환이 막히지 않게 한다.
-  let saved='sales';
+  let saved='sales',savedSub='daily';
   try{
     const v=localStorage.getItem(WORK_TAB_KEY);
-    if(v==='tax'||v==='sales'||v==='ar'||v==='rules')saved=v;
+    if(WORK_TABS.includes(v))saved=v;
+    const s=localStorage.getItem(SALES_SUB_TAB_KEY);
+    if(SALES_SUB_TABS.includes(s))savedSub=s;
   }catch(e){}
+  activeSalesSubTab=savedSub;
   applyWorkTab(saved,false);
 }
 function setFirebaseSyncStatus(text,type=''){
@@ -12809,7 +12890,8 @@ function makeMenuPanel(id,title,source){
   const panel=document.createElement('div');
   panel.className='menuPanel';
   panel.dataset.menuId=id;
-  panel.dataset.workTab=(id==='taxInvoiceCheck'||id==='shinsangCompare')?'tax':'sales';
+  panel.dataset.workTab=MENU_PANEL_WORK_TAB[id]||'sales';
+  panel.dataset.salesSubTab=MENU_PANEL_SALES_SUB[id]||'daily';
 
   const header=document.createElement('div');
   header.className='menuHeader';
@@ -15615,12 +15697,12 @@ saveArAction=async function(code,patch){
 
 /* ----- 초기 로그인 로딩 최적화 ----- */
 const v453TabLoadState={
-  sales:false,tax:false,ar:false,rules:false,activity:false,
+  sales:false,tax:false,expense:false,ar:false,rules:false,activity:false,
   promises:{},shinsangPromise:null
 };
 
 function v453ResetTabLoadState(){
-  v453TabLoadState.sales=false;v453TabLoadState.tax=false;v453TabLoadState.ar=false;
+  v453TabLoadState.sales=false;v453TabLoadState.tax=false;v453TabLoadState.expense=false;v453TabLoadState.ar=false;
   v453TabLoadState.rules=false;v453TabLoadState.activity=false;
   v453TabLoadState.promises={};v453TabLoadState.shinsangPromise=null;
 }
@@ -15651,7 +15733,7 @@ async function v453LoadTaxData(){
   ]);
 }
 async function ensureWorkTabDataV453(tab){
-  tab=['sales','tax','ar','rules','activity'].includes(tab)?tab:'sales';
+  tab=WORK_TABS.includes(tab)?tab:'sales';
   if(!user)return;
   if(v453TabLoadState[tab])return;
   if(v453TabLoadState.promises[tab])return v453TabLoadState.promises[tab];
@@ -15679,7 +15761,7 @@ applyWorkTab=function(tab,save=true){
   if(user&&cloud.ready){
     ensureWorkTabDataV453(tab).catch(e=>{
       console.warn(`${tab} 탭 지연로딩 실패`,e);
-      setFirebaseSyncStatus(`${tab==='ar'?'미수관리':tab==='tax'?'세금계산서':tab==='activity'?'작업기록':'메뉴'} 자료 불러오기 실패`,'error');
+      setFirebaseSyncStatus(`${tab==='ar'?'미수관리':tab==='tax'?'세금계산서':tab==='expense'?'경비정리':tab==='activity'?'작업기록':'메뉴'} 자료 불러오기 실패`,'error');
     });
   }
 };
