@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>아도라블 매출 자동화 v4.87</title>
+<title>아도라블 매출 자동화 v4.88</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /*!
@@ -699,6 +699,20 @@ window.CASH_RECEIPT_TEMPLATE_B64 = "0M8R4KGxGuEAAAAAAAAAAAAAAAAAAAAAPgADAP7/CQAG
   .ruleAuditList table{min-width:870px;font-size:10px}.ruleAuditList td,.ruleAuditList th{padding:7px;vertical-align:top}
   .ruleAuditNames{line-height:1.6;word-break:break-word}.ruleAuditNames button{border:1px solid #cbd5e1;background:#fff;color:#3730a3;cursor:pointer;border-radius:5px;padding:3px 6px;font-size:10px;margin:1px 3px 1px 0}
   .ruleAuditType{font-weight:600;color:#a16207;white-space:nowrap}.ruleAuditActions .btn{padding:5px 7px;font-size:10px}
+
+
+  /* v4.88: 이미 연결된 코드 재사용 시 사용자가 명시적으로 처리방법 선택 */
+  .customerCodeChoiceOverlay[hidden]{display:none!important}
+  .customerCodeChoiceOverlay{position:fixed;inset:0;background:rgba(15,23,42,.43);z-index:100000;display:flex;align-items:center;justify-content:center;padding:16px}
+  .customerCodeChoiceCard{background:#fff;border-radius:12px;box-shadow:0 14px 50px #0f172a36;padding:20px;max-width:560px;width:100%;font-size:12px;line-height:1.6}
+  .customerCodeChoiceCard h3{font-size:16px;margin:0 0 8px}
+  .customerCodeChoiceMeta{border:1px solid #e2e8f0;background:#f8fafc;padding:10px;border-radius:8px;margin:10px 0;overflow-wrap:anywhere}
+  .customerCodeChoiceActions{display:grid;gap:8px;margin-top:12px}
+  .customerCodeChoiceActions button{text-align:left;padding:10px 12px;border-radius:8px;border:1px solid #cbd5e1;background:white;color:#334155;font-size:12px;cursor:pointer}
+  .customerCodeChoiceActions button:hover,.customerCodeChoiceActions button:focus{border-color:#64748b;background:#f8fafc}
+  .customerCodeChoiceActions .separate{border-color:#a5b4fc;background:#eef2ff;color:#3730a3}
+  .customerCodeChoiceSub{display:block;font-size:10px;color:#64748b;margin-top:2px}
+  .customerCodeChoiceFoot{font-size:10px;color:#9a3412;margin-top:10px}
 
   /* ===== v3.57 일자별 작업기록 ===== */
   .activityWorkArea{margin:14px 0}.activityHero{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;padding:16px;border:1px solid #dbe2ea;border-radius:14px;background:#fff}.activityHero h2{margin:0 0 6px;font-size:20px}.activityHero p{margin:0;color:#64748b;line-height:1.55}.activityToolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:12px 0}.activityToolbar label{font-size:11px;color:#64748b;font-weight:700}.activityToolbar input,.activityToolbar select{display:block;margin-top:3px}.activitySummary{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.activitySummary>div{min-width:120px;padding:10px 12px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc}.activitySummary small{display:block;color:#64748b}.activitySummary b{display:block;font-size:18px;margin-top:3px}.activityDay{border:1px solid #dbe2ea;border-radius:12px;background:#fff;margin:9px 0;overflow:hidden}.activityDay>summary{cursor:pointer;padding:11px 13px;font-weight:800;background:#f8fafc}.activityDay table{margin:0;border:0}.activityDay td,.activityDay th{font-size:11px}.activityTime{white-space:nowrap;color:#475569;font-weight:700}.activityCategory{white-space:nowrap}.activityDetail{color:#64748b;line-height:1.45}.activityEmpty{padding:24px;text-align:center;color:#64748b;border:1px dashed #cbd5e1;border-radius:12px;background:#f8fafc}
@@ -2084,10 +2098,25 @@ function resolveItem(map,name){const key=norm(name);const once=currentItemOneTim
 
 // ===== v3.46 통합 규칙관리 =====
 const ruleManagerState={customerPage:1,itemPage:1,perPage:100};
-function ruleCustomerByCode(code){code=norm(code);return (cloud.runtimeCustomers||[]).find(c=>norm(c.code)===code)||null}
+const ruleMasterLookupCache={source:null,size:-1,byCode:new Map(),byName:new Map()};
+function ruleCustomerLookup(){
+  const rows=cloud.runtimeCustomers||[];
+  if(ruleMasterLookupCache.source!==rows||ruleMasterLookupCache.size!==rows.length){
+    const codes=new Map(),names=new Map();
+    for(const c of rows){
+      const code=norm(c.code);
+      if(code&&!codes.has(code))codes.set(code,c);
+      for(const v of [c.name,c.jangkiName]){const key=norm(v);if(key&&!names.has(key))names.set(key,c)}
+    }
+    ruleMasterLookupCache.source=rows;ruleMasterLookupCache.size=rows.length;
+    ruleMasterLookupCache.byCode=codes;ruleMasterLookupCache.byName=names;
+  }
+  return ruleMasterLookupCache;
+}
+function ruleCustomerByCode(code){return ruleCustomerLookup().byCode.get(norm(code))||null;}
 function ruleFindCustomer(v){
   const q=norm(v);if(!q)return null;
-  return (cloud.runtimeCustomers||[]).find(c=>norm(c.code)===q||norm(c.name)===q||norm(c.jangkiName)===q)||null;
+  const m=ruleCustomerLookup();return m.byCode.get(q)||m.byName.get(q)||null;
 }
 function ruleFindItem(v){
   const q=norm(v);if(!q)return null;
@@ -2110,6 +2139,7 @@ function customerRuleRows(){
       const code=saved?.ok?norm(saved.value):'';
       const target=ruleCustomerByCode(code);
       let note=custom.selectedFromAmbiguous?'중복 후보에서 선택 저장':'';
+      if(custom.sharedCodeApproved)note=(note?note+' · ':'')+'동일 코드 개별 장끼명 저장(직접 승인)';
       if(staleCode&&custom.allowMissingCode===true){
         note=`수기코드 ${staleCode} · 최신 거래처리스트에 없어도 사용자 지정으로 사용`;
       }else if(staleCode&&code){
@@ -2155,8 +2185,10 @@ function isJangkiAuditRule(r){
   // 장끼명이 비어있는 기준정보는 이카운트명을 실제 장끼명 대용으로 사용한다.
   return !!c&&!norm(c.jangkiName)&&norm(c.name)===key;
 }
-function customerMatchAuditRows(){
-  const usable=customerRuleRows().filter(isJangkiAuditRule),issues=[];
+let customerAuditCachedIssues=null;
+function customerMatchAuditRows(preloaded){
+  if(customerAuditCachedIssues)return customerAuditCachedIssues;
+  const usable=(preloaded||customerRuleRows()).filter(isJangkiAuditRule),issues=[];
   for(const r of usable.filter(x=>x.source==='ambiguous')){
     issues.push({kind:'duplicate',type:'한 장끼명 → 여러 코드',names:[r.key],codes:r.code,note:'기준정보에서 같은 장끼명에 서로 다른 거래처코드가 있습니다. 직접 확인이 필요합니다.'});
   }
@@ -2169,7 +2201,10 @@ function customerMatchAuditRows(){
   }
   for(const [code,rs] of byCode){
     const names=[...new Set(rs.map(r=>norm(r.key)))];
-    if(names.length>1)issues.push({kind:'duplicate',type:'한 코드 ← 여러 장끼명',names,codes:code,note:'한 이카운트 거래처코드에 여러 장끼명이 연결됩니다. 어느 장끼명을 유지할지 확인해 주세요.'});
+    if(names.length>1){
+      const approved=rs.filter(r=>cloud.customerAliases?.get(norm(r.key))?.sharedCodeApproved).map(r=>r.key);
+      issues.push({kind:'duplicate',type:'한 코드 ← 여러 장끼명',names,codes:code,note:approved.length?`동일 코드 개별 장끼명 사용을 승인한 규칙: ${approved.join(', ')} · 필요하면 검토하세요.`:'한 이카운트 거래처코드에 여러 장끼명이 연결됩니다. 어느 장끼명을 유지할지 확인해 주세요.'});
+    }
   }
   // 이름만 비슷한 경우: 실제 서로 다른 거래처일 수도 있으므로 자동 합치거나 차단하지 않는다.
   const byFirstTwo=new Map(),seen=new Set();
@@ -2196,16 +2231,46 @@ function customerMatchAuditRows(){
     }
   }
   issues.sort((a,b)=>(a.kind===b.kind?0:a.kind==='duplicate'?-1:1)||a.names[0].localeCompare(b.names[0],'ko'));
+  customerAuditCachedIssues=issues;
   return issues;
 }
-function assertSingleJangkiCustomerCode(alias,code){
+function customerCodeExistingNames(alias,code){
   alias=norm(alias);code=norm(code);
-  if(!code)return;
-  const conflicts=customerRuleRows().filter(r=>isJangkiAuditRule(r)&&r.source!=='ambiguous'&&norm(r.code)===code&&norm(r.key)!==alias);
-  if(conflicts.length){
-    const names=[...new Set(conflicts.map(r=>r.key))].slice(0,8);
-    throw new Error(`이카운트 거래처코드 ${code}에 이미 다른 장끼 거래처명이 연결되어 있습니다:\n${names.join(', ')}\n\n규칙관리 → 장끼 거래처명 중복·유사명 검토에서 기존 연결을 확인하고 하나로 정리한 뒤 저장해 주세요. 기존 규칙은 자동 삭제하지 않았습니다.`);
-  }
+  if(!code)return [];
+  return customerRuleRows().filter(r=>isJangkiAuditRule(r)&&r.source!=='ambiguous'&&norm(r.code)===code&&norm(r.key)!==alias).map(r=>norm(r.key));
+}
+let customerCodeChoiceOpen=false;
+function askExistingCustomerCodeChoice(alias,code,names){
+  if(customerCodeChoiceOpen)throw new Error('이미 코드 중복 선택창이 열려 있습니다. 먼저 선택을 완료해 주세요.');
+  const modal=$('customerCodeChoiceModal'),meta=$('customerCodeChoiceMeta');
+  if(!modal||!meta)throw new Error('중복코드 선택창을 열지 못했습니다. 저장을 취소했어요.');
+  // textContent: user-controlled names cannot create HTML.
+  meta.textContent=`새 장끼명: ${alias}\n연결하려는 코드: ${code}\n이미 연결된 장끼명: ${names.slice(0,10).join(' / ')}${names.length>10?' 외 '+(names.length-10)+'건':''}`;
+  meta.style.whiteSpace='pre-wrap';
+  modal.hidden=false;customerCodeChoiceOpen=true;
+  return new Promise(resolve=>{
+    const source=$('customerCodeChoiceSource'),separate=$('customerCodeChoiceSeparate'),cancel=$('customerCodeChoiceCancel');
+    const previous=document.activeElement;
+    const finish=answer=>{
+      modal.hidden=true;customerCodeChoiceOpen=false;
+      source.removeEventListener('click',onSource);
+      separate.removeEventListener('click',onSeparate);
+      cancel.removeEventListener('click',onCancel);
+      document.removeEventListener('keydown',onKey);
+      if(previous?.focus)previous.focus();
+      resolve(answer);
+    };
+    const onSource=()=>finish('source'),onSeparate=()=>finish('separate'),onCancel=()=>finish('cancel');
+    const onKey=e=>{if(e.key==='Escape'){e.preventDefault();finish('cancel')}};
+    source.addEventListener('click',onSource);
+    separate.addEventListener('click',onSeparate);
+    cancel.addEventListener('click',onCancel);
+    document.addEventListener('keydown',onKey);
+    source.focus();
+  });
+}
+function assertSingleJangkiCustomerCode(alias,code){
+  return customerCodeExistingNames(alias,code);
 }
 function confirmSimilarJangkiAlias(alias,code){
   alias=norm(alias);code=norm(code);
@@ -2214,26 +2279,37 @@ function confirmSimilarJangkiAlias(alias,code){
   const names=[...new Set(others.map(r=>`${r.key}${r.code?' ('+r.code+')':''}`))].slice(0,6);
   return confirm(`비슷한 장끼 거래처명이 있습니다.\n\n새 매칭: ${alias} → ${code}\n검토대상: ${names.join(' / ')}\n\n같은 거래처를 중복 연결하지 않는지 확인했나요? 서로 다른 거래처로 판단해 저장하려면 확인을 누르세요.`);
 }
-function validateNewJangkiAlias(alias,code){
-  assertSingleJangkiCustomerCode(alias,code);
-  if(!confirmSimilarJangkiAlias(alias,code))throw new Error('유사 장끼 거래처명 확인으로 저장을 취소했습니다.');
+async function validateNewJangkiAlias(alias,code){
+  alias=norm(alias);code=norm(code);
+  const existing=cloud.customerAliases?.get(alias);
+  // 사용자가 이 이름/코드 조합의 공유를 이미 직접 승인한 경우 다시 묻지 않는다.
+  if(existing?.sharedCodeApproved&&norm(existing.manualCode)===code)return {save:true,sharedCodeApproved:true};
+  const names=[...new Set(assertSingleJangkiCustomerCode(alias,code))];
+  if(names.length){
+    const chosen=await askExistingCustomerCodeChoice(norm(alias),norm(code),names);
+    if(chosen==='source')return {save:false,message:`장끼에서 거래처명을 ${names[0]}(으)로 통일한 뒤 다시 변환해 주세요. 규칙은 저장하지 않았어요.`};
+    if(chosen!=='separate')return {save:false,message:'사용자가 중복 코드 저장을 취소했어요. 기존 규칙은 그대로입니다.'};
+    return {save:true,sharedCodeApproved:true};
+  }
+  if(!confirmSimilarJangkiAlias(alias,code))return {save:false,message:'유사 거래처명 확인을 취소했어요. 저장하지 않았어요.'};
+  return {save:true,sharedCodeApproved:false};
 }
-function renderCustomerMatchAudit(){
+function renderCustomerMatchAudit(preloaded){
   const box=$('rulesCustomerAuditList'),summary=$('rulesCustomerAuditSummary');if(!box||!summary)return;
-  const all=customerMatchAuditRows(),f=$('rulesCustomerAuditFilter')?.value||'all',q=norm($('rulesCustomerAuditSearch')?.value).toLowerCase();
+  const all=customerMatchAuditRows(preloaded),f=$('rulesCustomerAuditFilter')?.value||'all',q=norm($('rulesCustomerAuditSearch')?.value).toLowerCase();
   const rows=all.filter(r=>(f==='all'||r.kind===f)&&(!q||[...r.names,r.codes,r.note].some(v=>String(v).toLowerCase().includes(q))));
   const duplicates=all.filter(r=>r.kind==='duplicate').length,similar=all.length-duplicates;
   summary.innerHTML=`<span>전체 검토 <b>${all.length.toLocaleString()}건</b></span><span>중복·충돌 <b>${duplicates.toLocaleString()}건</b></span><span>유사명 <b>${similar.toLocaleString()}건</b></span><span>표시 ${rows.length.toLocaleString()}건</span>`;
   if(!rows.length){box.innerHTML='<div class="jobEmpty">해당 조건의 검토대상이 없습니다. 저장된 규칙은 변경하지 않았습니다.</div>';return}
-  box.innerHTML=`<table><thead><tr><th>검토 유형</th><th>장끼 거래처명 (클릭해 규칙 수정)</th><th>연결된 코드</th><th>검토할 내용</th></tr></thead><tbody>${rows.slice(0,350).map(r=>`<tr><td class="ruleAuditType">${esc(r.type)}</td><td class="ruleAuditNames">${r.names.map(n=>`<button type="button" onclick="openCustomerMatchAuditRule('${escAttr(n)}')" title="${escAttr(n)} 규칙 수정">${esc(n)}</button>`).join('')}</td><td class="rulesCode">${esc(r.codes||'-')}</td><td>${esc(r.note)}</td></tr>`).join('')}</tbody></table>${rows.length>350?`<div class="rulesHint">표시는 상위 350건으로 제한했어. 나머지는 검토목록 엑셀에서 확인해 줘.</div>`:''}`;
+  box.innerHTML=`<table><thead><tr><th>검토 유형</th><th>장끼 거래처명 (클릭 시 수정창 이동 · 저장 아님)</th><th>연결된 코드</th><th>검토할 내용</th></tr></thead><tbody>${rows.slice(0,350).map(r=>`<tr><td class="ruleAuditType">${esc(r.type)}</td><td class="ruleAuditNames">${r.names.map(n=>`<button type="button" onclick="openCustomerMatchAuditRule('${escAttr(n)}')" title="${escAttr(n)} 규칙 수정">${esc(n)}</button>`).join('')}</td><td class="rulesCode">${esc(r.codes||'-')}</td><td>${esc(r.note)}</td></tr>`).join('')}</tbody></table>${rows.length>350?`<div class="rulesHint">표시는 상위 350건으로 제한했어. 나머지는 검토목록 엑셀에서 확인해 줘.</div>`:''}`;
 }
 window.openCustomerMatchAuditRule=function(key){
-  const rows=customerRuleRows(),r=rows.find(v=>norm(v.key)===norm(key));
+  const ruleRows=customerRuleRows(),r=ruleRows.find(v=>norm(v.key)===norm(key));
   const el=$('rulesCustomerBox');if(el)el.open=true;
   $('rulesCustomerAlias').value=norm(key);
   $('rulesCustomerTarget').value=r?.source==='ambiguous'?'':norm(r?.code||'');
   $('rulesCustomerSearch').value=norm(key);
-  $('rulesCustomerFilter').value='all';ruleManagerState.customerPage=1;renderCustomerRules();
+  $('rulesCustomerFilter').value='all';ruleManagerState.customerPage=1;renderCustomerRules(ruleRows);
   el?.scrollIntoView({behavior:'smooth',block:'start'});
   $('rulesCustomerAlias').focus();
 };
@@ -2272,13 +2348,13 @@ function vatRuleRows(){
 }
 function filterRuleRows(rows,q,filter){q=norm(q).toLowerCase();return rows.filter(r=>(!filter||filter==='all'||r.source===filter)&&(!q||Object.values(r).some(v=>String(v??'').toLowerCase().includes(q))))}
 function rulePager(rows,page,per){const pages=Math.max(1,Math.ceil(rows.length/per));page=Math.min(Math.max(1,page),pages);return {page,pages,rows:rows.slice((page-1)*per,page*per)}}
-function renderRulesSummary(){
+function renderRulesSummary(preloaded){
   const box=$('rulesSummary');if(!box)return;
-  const cr=customerRuleRows(),ir=itemRuleRows(),vr=vatRuleRows();
+  const cr=preloaded||customerRuleRows(),ir=itemRuleRows(),vr=vatRuleRows();
   box.innerHTML=`<div><small>거래처 적용규칙</small><b>${cr.length.toLocaleString()}개</b><div class="small">사용자 ${cr.filter(x=>x.source==='user').length.toLocaleString()} · 제외 ${cr.filter(x=>x.source==='blocked').length.toLocaleString()}</div></div><div><small>품목 적용규칙</small><b>${ir.length.toLocaleString()}개</b><div class="small">사용자 ${ir.filter(x=>x.source==='user').length.toLocaleString()} · 제외 ${ir.filter(x=>x.source==='blocked').length.toLocaleString()}</div></div><div><small>VAT 적용규칙</small><b>${vr.length.toLocaleString()}개</b><div class="small">사용자 ${vr.filter(x=>x.source==='user').length.toLocaleString()}</div></div><div><small>신상마켓 입금명 영구매칭</small><b>${(shinsangDepositAliases?.size||0).toLocaleString()}개</b></div>`;
 }
-function renderCustomerRules(){
-  const box=$('rulesCustomerList');if(!box)return;let rows=filterRuleRows(customerRuleRows(),$('rulesCustomerSearch')?.value,$('rulesCustomerFilter')?.value);const p=rulePager(rows,ruleManagerState.customerPage,ruleManagerState.perPage);ruleManagerState.customerPage=p.page;$('rulesCustomerPage').textContent=`${p.page}/${p.pages} · ${rows.length.toLocaleString()}개`;$('rulesCustomerPrev').disabled=p.page<=1;$('rulesCustomerNext').disabled=p.page>=p.pages;
+function renderCustomerRules(preloaded){
+  const box=$('rulesCustomerList');if(!box)return;let rows=filterRuleRows(preloaded||customerRuleRows(),$('rulesCustomerSearch')?.value,$('rulesCustomerFilter')?.value);const p=rulePager(rows,ruleManagerState.customerPage,ruleManagerState.perPage);ruleManagerState.customerPage=p.page;$('rulesCustomerPage').textContent=`${p.page}/${p.pages} · ${rows.length.toLocaleString()}개`;$('rulesCustomerPrev').disabled=p.page<=1;$('rulesCustomerNext').disabled=p.page>=p.pages;
   if(!p.rows.length){box.innerHTML='<div class="jobEmpty">조건에 맞는 거래처 규칙이 없습니다.</div>';return}
   box.innerHTML=`<table><thead><tr><th>원본/장끼 거래처명</th><th>연결 거래처코드</th><th>이카운트 거래처명</th><th>장끼명</th><th>출처</th><th>설명</th><th>관리</th></tr></thead><tbody>${p.rows.map(r=>`<tr><td><b>${esc(r.key)}</b></td><td class="rulesCode">${esc(r.code||'-')}</td><td>${esc(r.name||'-')}</td><td>${esc(r.jangki||'-')}</td><td>${ruleSourceBadge(r.source)}</td><td class="rulesMuted">${esc(r.note||'')}</td><td><div class="ruleActions"><button class="btn light" onclick="editCustomerRule('${escAttr(r.key)}')">수정</button>${r.source==='blocked'?`<button class="btn light" onclick="restoreCustomerRule('${escAttr(r.key)}')">복원</button>`:`<button class="btn light" onclick="deleteCustomerRule('${escAttr(r.key)}','${escAttr(r.source)}')">삭제</button>`}</div></td></tr>`).join('')}</tbody></table>`;
 }
@@ -2296,7 +2372,27 @@ function renderShinsangRules(){
   if(!rows.length){box.innerHTML='<div class="jobEmpty">저장된 신상마켓 입금명 영구매칭이 없습니다.</div>';return}
   box.innerHTML=`<table><thead><tr><th>입금 기재내용</th><th>매칭키</th><th>연결 거래처코드</th><th>거래처명</th><th>관리</th></tr></thead><tbody>${rows.map(r=>`<tr><td><b>${esc(r.description||r.aliasKey)}</b></td><td class="rulesCode">${esc(r.aliasKey||'')}</td><td class="rulesCode">${esc(r.code||'')}</td><td>${esc(r.name||'')}</td><td><div class="ruleActions"><button class="btn light" onclick="editShinsangRule('${escAttr(r.aliasKey)}')">수정</button><button class="btn light" onclick="deleteShinsangRule('${escAttr(r.aliasKey)}')">삭제</button></div></td></tr>`).join('')}</tbody></table>`;
 }
-function renderRulesDashboard(){renderRulesSummary();renderCustomerMatchAudit();renderCustomerRules();renderItemRules();renderVatRules();renderShinsangRules()}
+let customerAuditRefreshTimer=null;
+function renderCustomerRulesAfterSave(){
+  // Keep the edit form responsive: the expensive all-customer similarity audit is deferred.
+  customerAuditCachedIssues=null;
+  const rows=customerRuleRows();
+  renderRulesSummary(rows);
+  renderCustomerRules(rows);
+  if(customerAuditRefreshTimer)clearTimeout(customerAuditRefreshTimer);
+  customerAuditRefreshTimer=setTimeout(()=>{
+    customerAuditRefreshTimer=null;
+    if($('rulesCustomerAuditBox')?.open)renderCustomerMatchAudit();
+    else if($('rulesCustomerAuditSummary'))$('rulesCustomerAuditSummary').textContent='규칙이 변경됐어요. 검토함을 열거나 다시 검사해 주세요.';
+  },250);
+}
+function renderRulesDashboard(){
+  customerAuditCachedIssues=null;
+  const rows=customerRuleRows();
+  renderRulesSummary(rows);
+  renderCustomerRules(rows);renderItemRules();renderVatRules();renderShinsangRules();
+  if($('rulesCustomerAuditBox')?.open)renderCustomerMatchAudit(rows);
+}
 function setRuleStatus(id,msg,kind=''){const el=$(id);if(!el)return;el.className='ruleStatus '+kind;el.innerHTML=msg}
 async function saveCustomerRuleFromManager(){try{
   if(!user)throw new Error('로그인 후 저장해 주세요.');
@@ -2312,18 +2408,20 @@ async function saveCustomerRuleFromManager(){try{
     data={alias,targetName:'',targetJangkiName:'',manualCode:q,allowMissingCode:true,manualCodeExplicit:true,disabled:false,source:'rulesManagerManualCode',updatedAt:firebase.firestore.FieldValue.serverTimestamp()};
     msg=`✓ <b>${esc(alias)}</b> → 수기 거래처코드 <b>${esc(q)}</b> 저장완료 · 최신 거래처리스트에 없어도 사용`;
   }
-  validateNewJangkiAlias(alias,data.manualCode);
+  const choice=await validateNewJangkiAlias(alias,data.manualCode);
+  if(!choice.save){setRuleStatus('rulesCustomerStatus',esc(choice.message),'warn');return;}
+  data.sharedCodeApproved=choice.sharedCodeApproved;
   await userCol('customerAliases').doc(safeId(alias)).set(data,{merge:false});
   cloud.customerAliases.set(alias,{...data,updatedAt:null});
   setRuleStatus('rulesCustomerStatus',msg,'ok');
-  renderRulesDashboard();
+  renderCustomerRulesAfterSave();
 }catch(e){setRuleStatus('rulesCustomerStatus',esc(e.message||e),'bad')}}
 async function saveItemRuleFromManager(){try{if(!user)throw new Error('로그인 후 저장해 주세요.');const alias=norm($('rulesItemAlias').value),q=norm($('rulesItemTarget').value);if(!alias||!q)throw new Error('원본 품목명과 연결할 품목을 모두 입력해 주세요.');const t=ruleFindItem(q),code=t?.code||q,data={alias,itemCode:code,itemName:t?.name||'(수동 지정 코드)',manualCode:!t,disabled:false,source:'rulesManager',updatedAt:firebase.firestore.FieldValue.serverTimestamp()};await userCol('itemAliases').doc(safeId(alias)).set(data,{merge:false});cloud.aliases.set(alias,{...data,updatedAt:null});setRuleStatus('rulesItemStatus',`✓ <b>${esc(alias)}</b> → <b>${esc(code)} ${esc(t?.name||'')}</b> 저장완료`,'ok');updateMasterStats();renderRulesDashboard()}catch(e){setRuleStatus('rulesItemStatus',esc(e.message||e),'bad')}}
 async function saveVatRuleFromManager(){try{if(!user)throw new Error('로그인 후 저장해 주세요.');const q=norm($('rulesVatCustomer').value),mode=$('rulesVatMode').value;if(!q)throw new Error('거래처를 입력해 주세요.');let key=q,data;if(q==='신상마켓-*'){key='__shinsang_default__';data={customer:key,name:'신상마켓-*',mode,updatedAt:firebase.firestore.FieldValue.serverTimestamp()}}else{const t=ruleFindCustomer(q);key=norm(t?.jangkiName)||norm(t?.name)||q;data={customer:key,code:t?.code||'',name:t?.name||q,jangkiName:t?.jangkiName||'',mode,updatedAt:firebase.firestore.FieldValue.serverTimestamp()}}await userCol('vatRules').doc(safeId(key)).set(data,{merge:true});cloud.vatRules.set(key,mode);setRuleStatus('rulesVatStatus',`✓ <b>${esc(q)}</b> · ${esc(vatModeText(mode))} 저장완료`,'ok');renderRulesDashboard()}catch(e){setRuleStatus('rulesVatStatus',esc(e.message||e),'bad')}}
 async function saveShinsangRuleFromManager(){try{if(!user)throw new Error('로그인 후 저장해 주세요.');const raw=norm($('rulesShinsangAlias').value),q=norm($('rulesShinsangTarget').value);if(!raw||!q)throw new Error('입금 기재내용과 연결할 거래처를 모두 입력해 주세요.');const t=ruleFindCustomer(q);if(!t)throw new Error('거래처 기준정보에서 연결할 거래처를 찾지 못했습니다.');const aliasKey=shinsangCompact(raw),data={aliasKey,description:raw,code:t.code||'',name:t.name||'',updatedAt:firebase.firestore.FieldValue.serverTimestamp()};await userCol('shinsangDepositAliases').doc(safeId(aliasKey)).set(data,{merge:false});shinsangDepositAliases.set(aliasKey,{...data,updatedAt:null});setRuleStatus('rulesShinsangStatus',`✓ <b>${esc(raw)}</b> → <b>${esc(t.code)} ${esc(t.name)}</b> 저장완료`,'ok');renderRulesDashboard()}catch(e){setRuleStatus('rulesShinsangStatus',esc(e.message||e),'bad')}}
 window.editCustomerRule=function(key){const r=customerRuleRows().find(x=>x.key===key);$('rulesCustomerAlias').value=key;$('rulesCustomerTarget').value=r?.code||'';$('rulesCustomerAlias').focus()}
-window.deleteCustomerRule=async function(key,source){try{if(!user)throw new Error('로그인이 필요합니다.');if(source==='user'){if(!confirm(`${key} 사용자 매칭규칙을 삭제할까요?\n기준정보 자동연결이 있으면 그 규칙으로 돌아갑니다.`))return;await userCol('customerAliases').doc(safeId(key)).delete();cloud.customerAliases.delete(key)}else{if(!confirm(`${key} 기준정보 자동연결을 사용하지 않도록 제외할까요?`))return;const data={alias:key,disabled:true,source:'rulesManagerBlock',updatedAt:firebase.firestore.FieldValue.serverTimestamp()};await userCol('customerAliases').doc(safeId(key)).set(data,{merge:false});cloud.customerAliases.set(key,{...data,updatedAt:null})}renderRulesDashboard()}catch(e){alert(e.message||e)}}
-window.restoreCustomerRule=async function(key){try{await userCol('customerAliases').doc(safeId(key)).delete();cloud.customerAliases.delete(key);renderRulesDashboard()}catch(e){alert(e.message||e)}}
+window.deleteCustomerRule=async function(key,source){try{if(!user)throw new Error('로그인이 필요합니다.');if(source==='user'){if(!confirm(`${key} 사용자 매칭규칙을 삭제할까요?\n기준정보 자동연결이 있으면 그 규칙으로 돌아갑니다.`))return;await userCol('customerAliases').doc(safeId(key)).delete();cloud.customerAliases.delete(key)}else{if(!confirm(`${key} 기준정보 자동연결을 사용하지 않도록 제외할까요?`))return;const data={alias:key,disabled:true,source:'rulesManagerBlock',updatedAt:firebase.firestore.FieldValue.serverTimestamp()};await userCol('customerAliases').doc(safeId(key)).set(data,{merge:false});cloud.customerAliases.set(key,{...data,updatedAt:null})}renderCustomerRulesAfterSave()}catch(e){alert(e.message||e)}}
+window.restoreCustomerRule=async function(key){try{await userCol('customerAliases').doc(safeId(key)).delete();cloud.customerAliases.delete(key);renderCustomerRulesAfterSave()}catch(e){alert(e.message||e)}}
 window.editItemRule=function(key){const r=itemRuleRows().find(x=>x.key===key);$('rulesItemAlias').value=key;$('rulesItemTarget').value=r?.code||'';$('rulesItemAlias').focus()}
 window.deleteItemRule=async function(key,source){try{if(!user)throw new Error('로그인이 필요합니다.');if(source==='user'){if(!confirm(`${key} 사용자 품목규칙을 삭제할까요?\n기준정보 자동연결이 있으면 그 규칙으로 돌아갑니다.`))return;await userCol('itemAliases').doc(safeId(key)).delete();cloud.aliases.delete(key)}else{if(!confirm(`${key} 기준정보 자동연결을 사용하지 않도록 제외할까요?`))return;const data={alias:key,disabled:true,source:'rulesManagerBlock',updatedAt:firebase.firestore.FieldValue.serverTimestamp()};await userCol('itemAliases').doc(safeId(key)).set(data,{merge:false});cloud.aliases.set(key,{...data,updatedAt:null})}updateMasterStats();renderRulesDashboard()}catch(e){alert(e.message||e)}}
 window.restoreItemRule=async function(key){try{await userCol('itemAliases').doc(safeId(key)).delete();cloud.aliases.delete(key);updateMasterStats();renderRulesDashboard()}catch(e){alert(e.message||e)}}
@@ -2334,10 +2432,12 @@ window.editShinsangRule=function(key){const r=shinsangDepositAliases.get(key);$(
 window.deleteShinsangRule=async function(key){try{if(!user)throw new Error('로그인이 필요합니다.');if(!confirm(`${shinsangDepositAliases.get(key)?.description||key} 영구매칭을 삭제할까요?`))return;await userCol('shinsangDepositAliases').doc(safeId(key)).delete();shinsangDepositAliases.delete(key);renderRulesDashboard()}catch(e){alert(e.message||e)}}
 function downloadAllRulesExcel(){try{const wb=XLSX.utils.book_new();const c=customerRuleRows(),i=itemRuleRows(),v=vatRuleRows(),sh=[...(shinsangDepositAliases||new Map()).values()];XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['원본/장끼 거래처명','연결 거래처코드','이카운트 거래처명','장끼명','출처','설명'],...c.map(r=>[r.key,r.code,r.name,r.jangki,r.source,r.note])]),'거래처규칙');XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['원본/장끼 품목명','연결 품목코드','이카운트 품목명','출처','설명'],...i.map(r=>[r.key,r.code,r.name,r.source,r.note])]),'품목규칙');XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['거래처/적용대상','거래처코드','적용값','출처','설명'],...v.map(r=>[r.key,r.code,r.mode?vatModeText(r.mode):'자동적용 안 함',r.source,r.note])]),'VAT규칙');XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['입금 기재내용','매칭키','거래처코드','거래처명','장끼거래처명'],...sh.map(r=>[r.description||r.aliasKey,r.aliasKey,r.code,r.name,r.jangkiName||''])]),'신상마켓입금매칭');XLSX.writeFile(wb,`매출자동화_전체규칙_${new Date().toISOString().slice(0,10).replace(/-/g,'')}.xlsx`)}catch(e){alert(e.message||e)}}
 function setupRuleManager(){
-  $('rulesCustomerAuditSearch')?.addEventListener('input',renderCustomerMatchAudit);
+  let auditInputTimer=null;
+  $('rulesCustomerAuditSearch')?.addEventListener('input',()=>{clearTimeout(auditInputTimer);auditInputTimer=setTimeout(renderCustomerMatchAudit,120)});
   $('rulesCustomerAuditFilter')?.addEventListener('change',renderCustomerMatchAudit);
-  $('rulesCustomerAuditRefresh')?.addEventListener('click',renderCustomerMatchAudit);
+  $('rulesCustomerAuditRefresh')?.addEventListener('click',()=>{customerAuditCachedIssues=null;renderCustomerMatchAudit()});
   $('rulesCustomerAuditExport')?.addEventListener('click',downloadCustomerMatchAuditExcel);
+  $('rulesCustomerAuditBox')?.addEventListener('toggle',()=>{if($('rulesCustomerAuditBox').open)renderCustomerMatchAudit()});
   $('rulesCustomerSave')?.addEventListener('click',saveCustomerRuleFromManager);$('rulesItemSave')?.addEventListener('click',saveItemRuleFromManager);$('rulesVatSave')?.addEventListener('click',saveVatRuleFromManager);$('rulesShinsangSave')?.addEventListener('click',saveShinsangRuleFromManager);$('rulesExportBtn')?.addEventListener('click',downloadAllRulesExcel);
   $('rulesCustomerClear')?.addEventListener('click',()=>{$('rulesCustomerAlias').value='';$('rulesCustomerTarget').value=''});$('rulesItemClear')?.addEventListener('click',()=>{$('rulesItemAlias').value='';$('rulesItemTarget').value=''});$('rulesVatClear')?.addEventListener('click',()=>{$('rulesVatCustomer').value=''});$('rulesShinsangClear')?.addEventListener('click',()=>{$('rulesShinsangAlias').value='';$('rulesShinsangTarget').value=''});
   $('rulesCustomerSearch')?.addEventListener('input',()=>{ruleManagerState.customerPage=1;renderCustomerRules()});$('rulesCustomerFilter')?.addEventListener('change',()=>{ruleManagerState.customerPage=1;renderCustomerRules()});$('rulesCustomerPrev')?.addEventListener('click',()=>{ruleManagerState.customerPage--;renderCustomerRules()});$('rulesCustomerNext')?.addEventListener('click',()=>{ruleManagerState.customerPage++;renderCustomerRules()});
@@ -2735,7 +2835,7 @@ async function downloadOperationalBackup(reason='백업 데이터 다운로드',
   setDataSafetyStatus(`${scopeText} 운영데이터 ZIP 백업 준비 중…`);
   const zip=new JSZip();
   const d=new Date(),stamp=`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}_${String(d.getHours()).padStart(2,'0')}${String(d.getMinutes()).padStart(2,'0')}`;
-  const manifest={schemaVersion:OPERATIONAL_BACKUP_ZIP_SCHEMA,app:'autoecount-ay',format:'operational-backup-zip',appVersion:'v4.87',createdAtIso:d.toISOString(),createdAtMs:d.getTime(),reason,
+  const manifest={schemaVersion:OPERATIONAL_BACKUP_ZIP_SCHEMA,app:'autoecount-ay',format:'operational-backup-zip',appVersion:'v4.88',createdAtIso:d.toISOString(),createdAtMs:d.getTime(),reason,
     selection:{mode:scope.full?'full':'partial',categoryIds:scope.categoryIds},
     collections:{},counts:{},parts:[],localStorage:{},settingsScopeIds:scope.full?null:[...scope.settingsIds],
     notes:{scope:scope.full?'기존 백업 범위의 전체 운영데이터':'선택한 메뉴의 기존 운영 백업 범위',excluded:'매출변환 작업 원본 Excel/Firestore job 원본 청크, 과거 수동저장본 및 현재 사용하지 않는 미수 거래이력 버전은 제외(서버 데이터는 유지)'},
@@ -4474,9 +4574,11 @@ async function saveCustomerAlias(i,alias){
       message=`<b>${esc(alias)}</b> → 거래처코드 <b>${esc(val)}</b>로 수기매칭했습니다. 이 코드는 최신 거래처리스트에 없어도 사용자가 직접 지정한 코드로 계속 변환됩니다.`;
     }
 
-    validateNewJangkiAlias(alias,data.manualCode);
+    const choice=await validateNewJangkiAlias(alias,data.manualCode);
+    if(!choice.save){$('statusBox').innerHTML=`<p class="warn">${esc(choice.message)}</p>`;return;}
+    data.sharedCodeApproved=choice.sharedCodeApproved;
     await userCol('customerAliases').doc(safeId(alias)).set(data,{merge:true});
-    cloud.customerAliases.set(norm(alias),{...data,updatedAt:null});renderRulesDashboard();
+    cloud.customerAliases.set(norm(alias),{...data,updatedAt:null});renderCustomerRulesAfterSave();
     await processAll(state.parsed?.ticketOverrides||{});
     $('statusBox').innerHTML=`<p class="ok">✓ ${message}</p>`;
   }catch(e){alert(e.message||e)}
@@ -4503,9 +4605,11 @@ async function saveCustomerDuplicateAlias(groupIndex){
       updatedAt:firebase.firestore.FieldValue.serverTimestamp()
     };
 
-    validateNewJangkiAlias(g.alias,data.manualCode);
+    const choice=await validateNewJangkiAlias(g.alias,data.manualCode);
+    if(!choice.save){$('statusBox').innerHTML=`<p class="warn">${esc(choice.message)}</p>`;return;}
+    data.sharedCodeApproved=choice.sharedCodeApproved;
     await userCol('customerAliases').doc(safeId(g.alias)).set(data,{merge:true});
-    cloud.customerAliases.set(norm(g.alias),{...data,updatedAt:null});renderRulesDashboard();
+    cloud.customerAliases.set(norm(g.alias),{...data,updatedAt:null});renderCustomerRulesAfterSave();
 
     await processAll(state.parsed?.ticketOverrides||{});
     $('statusBox').innerHTML=`<p class="ok">✓ <b>${esc(g.alias)}</b> → <b>${esc(target.name)}</b> (${esc(target.code)})로 영구매칭했습니다. 같은 이름의 판매·현금 거래에 모두 적용했습니다.</p>`;
@@ -16066,6 +16170,20 @@ renderMonthlySalesCompareHistory();
 renderJobList();
 renderAllDraftFiles(); restoreDraftFiles().finally(initFirebase);
 </script>
+
+<!-- v4.88 장끼/이카운트 코드 중복 사용 결정창: 명시적 선택 전에는 저장하지 않음 -->
+<div id="customerCodeChoiceModal" class="customerCodeChoiceOverlay" role="dialog" aria-modal="true" aria-labelledby="customerCodeChoiceTitle" hidden>
+  <div class="customerCodeChoiceCard">
+    <h3 id="customerCodeChoiceTitle">이미 연결된 거래처코드입니다</h3>
+    <div id="customerCodeChoiceMeta" class="customerCodeChoiceMeta"></div>
+    <div class="customerCodeChoiceActions">
+      <button id="customerCodeChoiceSource" type="button"><b>① 장끼에서 거래처명 통일하기</b><span class="customerCodeChoiceSub">이 화면에서는 매칭을 저장하지 않아요. 장끼 원본의 이름을 기존 이름으로 수정한 후 다시 변환해 주세요.</span></button>
+      <button id="customerCodeChoiceSeparate" class="separate" type="button"><b>② 개별 장끼명으로 규칙 저장하기</b><span class="customerCodeChoiceSub">서로 다른 장끼명마다 각각 규칙을 저장하지만, 이카운트 거래처코드는 같은 코드를 사용해요.</span></button>
+      <button id="customerCodeChoiceCancel" type="button">취소 · 아무것도 변경하지 않기</button>
+    </div>
+    <div class="customerCodeChoiceFoot">※ 이 화면에서 이카운트나 실제 장끼 원본의 거래처명은 자동으로 수정되지 않습니다. 동일 코드를 사용하면 이카운트에서는 같은 거래처로 정산될 수 있습니다.</div>
+  </div>
+</div>
 <script>
 /* 화면 우측 버전은 페이지 제목을 기준으로 표시해 두 곳의 버전이 어긋나지 않게 한다. */
 (() => {
