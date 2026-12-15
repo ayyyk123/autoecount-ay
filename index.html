@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>아도라블 매출 자동화 v4.86</title>
+<title>아도라블 매출 자동화 v4.87</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script>
 /*!
@@ -690,6 +690,16 @@ window.CASH_RECEIPT_TEMPLATE_B64 = "0M8R4KGxGuEAAAAAAAAAAAAAAAAAAAAAPgADAP7/CQAG
   @media(max-width:900px){.rulesSummary{grid-template-columns:repeat(2,1fr)}.rulesHero{flex-direction:column}.rulesEditRow>*{max-width:100%}}
 
 
+
+  /* v4.87 장끼거래처명 중복·유사명 검토 */
+  .ruleAuditPanel{border:1px solid #facc15;border-radius:10px;background:#fffdf5;padding:10px 12px;margin:8px 0 12px}
+  .ruleAuditSummary{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:5px 0 9px;font-size:11px;color:#475569}
+  .ruleAuditSummary b{color:#92400e}
+  .ruleAuditList{max-height:410px;overflow:auto;border:1px solid #e7e5e4;border-radius:7px;background:#fff}
+  .ruleAuditList table{min-width:870px;font-size:10px}.ruleAuditList td,.ruleAuditList th{padding:7px;vertical-align:top}
+  .ruleAuditNames{line-height:1.6;word-break:break-word}.ruleAuditNames button{border:1px solid #cbd5e1;background:#fff;color:#3730a3;cursor:pointer;border-radius:5px;padding:3px 6px;font-size:10px;margin:1px 3px 1px 0}
+  .ruleAuditType{font-weight:600;color:#a16207;white-space:nowrap}.ruleAuditActions .btn{padding:5px 7px;font-size:10px}
+
   /* ===== v3.57 일자별 작업기록 ===== */
   .activityWorkArea{margin:14px 0}.activityHero{display:flex;justify-content:space-between;gap:12px;align-items:flex-start;padding:16px;border:1px solid #dbe2ea;border-radius:14px;background:#fff}.activityHero h2{margin:0 0 6px;font-size:20px}.activityHero p{margin:0;color:#64748b;line-height:1.55}.activityToolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:end;margin:12px 0}.activityToolbar label{font-size:11px;color:#64748b;font-weight:700}.activityToolbar input,.activityToolbar select{display:block;margin-top:3px}.activitySummary{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}.activitySummary>div{min-width:120px;padding:10px 12px;border:1px solid #e2e8f0;border-radius:12px;background:#f8fafc}.activitySummary small{display:block;color:#64748b}.activitySummary b{display:block;font-size:18px;margin-top:3px}.activityDay{border:1px solid #dbe2ea;border-radius:12px;background:#fff;margin:9px 0;overflow:hidden}.activityDay>summary{cursor:pointer;padding:11px 13px;font-weight:800;background:#f8fafc}.activityDay table{margin:0;border:0}.activityDay td,.activityDay th{font-size:11px}.activityTime{white-space:nowrap;color:#475569;font-weight:700}.activityCategory{white-space:nowrap}.activityDetail{color:#64748b;line-height:1.45}.activityEmpty{padding:24px;text-align:center;color:#64748b;border:1px dashed #cbd5e1;border-radius:12px;background:#f8fafc}
 
@@ -928,6 +938,20 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
       <button id="rulesExportBtn" class="btn light" type="button">전체 규칙 엑셀 저장</button>
     </div>
     <div id="rulesSummary" class="rulesSummary"></div>
+
+
+    <details class="rulesBox" id="rulesCustomerAuditBox" open>
+      <summary>장끼 거래처명 중복·유사명 검토</summary>
+      <div class="rulesHint">장끼 거래처명 기준으로 <b>하나의 이름에 여러 이카운트 코드</b>, <b>여러 장끼명이 동일 코드</b>, <b>브랜드두 / 브랜드두(두두) 같은 유사명</b>을 찾습니다. 이름이 비슷하다고 자동으로 합치거나 기존 규칙을 삭제하지 않습니다. 이카운트명과 장끼명이 다른 <b>동일 거래처의 정상적인 기본 연결</b>은 중복에서 제외합니다.</div>
+      <div class="rulesToolbar">
+        <input id="rulesCustomerAuditSearch" class="grow" placeholder="장끼명·거래처코드 검색">
+        <select id="rulesCustomerAuditFilter"><option value="all">전체 검토</option><option value="duplicate">중복·코드 충돌</option><option value="similar">유사명</option></select>
+        <button class="btn light" type="button" id="rulesCustomerAuditRefresh">다시 검사</button>
+        <button class="btn light" type="button" id="rulesCustomerAuditExport">검토목록 엑셀</button>
+      </div>
+      <div id="rulesCustomerAuditSummary" class="ruleAuditSummary">거래처 기준정보를 불러오면 검사 결과를 표시합니다.</div>
+      <div id="rulesCustomerAuditList" class="ruleAuditList"></div>
+    </details>
 
     <details class="rulesBox" id="rulesCustomerBox" open>
       <summary>거래처 매칭 규칙</summary>
@@ -2101,6 +2125,126 @@ function customerRuleRows(){
   }
   return rows.sort((a,b)=>a.key.localeCompare(b.key,'ko'));
 }
+
+/* ===== v4.87 장끼 거래처명 기준 매칭 중복·유사명 검사 ===== */
+function jangkiAuditName(v){return norm(v).normalize('NFKC').toLocaleLowerCase().replace(/[\s·•.,_\-]/g,'').replace(/[()（）\[\]{}]/g,'')}
+function jangkiAuditCore(v){return jangkiAuditName(norm(v).replace(/\s*[（(][^）)]{1,24}[）)]\s*$/u,''))}
+function jangkiAuditEditDistanceOne(a,b){
+  if(Math.abs(a.length-b.length)>1)return false;
+  let i=0,j=0,changes=0;
+  while(i<a.length&&j<b.length){if(a[i]===b[j]){i++;j++;continue}
+    if(++changes>1)return false;
+    if(a.length>b.length)i++;else if(b.length>a.length)j++;else{i++;j++}
+  }
+  return changes+(a.length-i)+(b.length-j)<=1;
+}
+function jangkiAuditSimilar(a,b){
+  const x=jangkiAuditCore(a),y=jangkiAuditCore(b);
+  if(!x||!y||norm(a)===norm(b)||Math.min(x.length,y.length)<3)return false;
+  if(x===y)return true;
+  const short=x.length<y.length?x:y,long=x.length>=y.length?x:y;
+  if(long.startsWith(short)&&long.length-short.length<=2&&short.length/long.length>=0.72)return true;
+  return x.slice(0,2)===y.slice(0,2)&&Math.min(x.length,y.length)>=4&&jangkiAuditEditDistanceOne(x,y);
+}
+function isJangkiAuditRule(r){
+  if(!r||r.source==='blocked')return false;
+  const key=norm(r.key);
+  if(cloud.customerMaps?.jangki?.has(key))return true;
+  if(cloud.customerAliases?.has(key))return true;
+  const c=ruleCustomerByCode(r.code);
+  // 장끼명이 비어있는 기준정보는 이카운트명을 실제 장끼명 대용으로 사용한다.
+  return !!c&&!norm(c.jangkiName)&&norm(c.name)===key;
+}
+function customerMatchAuditRows(){
+  const usable=customerRuleRows().filter(isJangkiAuditRule),issues=[];
+  for(const r of usable.filter(x=>x.source==='ambiguous')){
+    issues.push({kind:'duplicate',type:'한 장끼명 → 여러 코드',names:[r.key],codes:r.code,note:'기준정보에서 같은 장끼명에 서로 다른 거래처코드가 있습니다. 직접 확인이 필요합니다.'});
+  }
+  const byCode=new Map();
+  for(const r of usable){
+    if(!r.code||r.source==='ambiguous'||r.code.includes(','))continue;
+    const code=norm(r.code);
+    if(!byCode.has(code))byCode.set(code,[]);
+    byCode.get(code).push(r);
+  }
+  for(const [code,rs] of byCode){
+    const names=[...new Set(rs.map(r=>norm(r.key)))];
+    if(names.length>1)issues.push({kind:'duplicate',type:'한 코드 ← 여러 장끼명',names,codes:code,note:'한 이카운트 거래처코드에 여러 장끼명이 연결됩니다. 어느 장끼명을 유지할지 확인해 주세요.'});
+  }
+  // 이름만 비슷한 경우: 실제 서로 다른 거래처일 수도 있으므로 자동 합치거나 차단하지 않는다.
+  const byFirstTwo=new Map(),seen=new Set();
+  for(const r of usable){
+    const name=norm(r.key),core=jangkiAuditCore(name);
+    if(core.length<3)continue;
+    const bucket=core.slice(0,2);
+    if(!byFirstTwo.has(bucket))byFirstTwo.set(bucket,[]);
+    byFirstTwo.get(bucket).push(r);
+  }
+  for(const bucket of byFirstTwo.values()){
+    // 전체 장끼명 목록이 커도 화면에서 검사로 브라우저가 멈추지 않게 제한한다.
+    bucket.sort((a,b)=>jangkiAuditCore(a.key).localeCompare(jangkiAuditCore(b.key),'ko'));
+    for(let i=0;i<bucket.length;i++){
+      for(let j=i+1;j<bucket.length&&j<i+80;j++){
+        const a=bucket[i],b=bucket[j];
+        if(!jangkiAuditSimilar(a.key,b.key))continue;
+        const pair=[norm(a.key),norm(b.key)].sort((x,y)=>x.localeCompare(y,'ko')).join('\u001f');
+        if(seen.has(pair))continue;
+        seen.add(pair);
+        const codes=[...new Set([norm(a.code),norm(b.code)].filter(Boolean))];
+        issues.push({kind:'similar',type:'유사 장끼명',names:[a.key,b.key],codes:codes.join(' / ')||'-',note:codes.length>1?'서로 다른 코드에 연결되어 있습니다. 실제 같은 거래처인지 검토하세요.':'같거나 미정인 코드입니다. 이름이 같은 거래처인지 검토하세요.'});
+      }
+    }
+  }
+  issues.sort((a,b)=>(a.kind===b.kind?0:a.kind==='duplicate'?-1:1)||a.names[0].localeCompare(b.names[0],'ko'));
+  return issues;
+}
+function assertSingleJangkiCustomerCode(alias,code){
+  alias=norm(alias);code=norm(code);
+  if(!code)return;
+  const conflicts=customerRuleRows().filter(r=>isJangkiAuditRule(r)&&r.source!=='ambiguous'&&norm(r.code)===code&&norm(r.key)!==alias);
+  if(conflicts.length){
+    const names=[...new Set(conflicts.map(r=>r.key))].slice(0,8);
+    throw new Error(`이카운트 거래처코드 ${code}에 이미 다른 장끼 거래처명이 연결되어 있습니다:\n${names.join(', ')}\n\n규칙관리 → 장끼 거래처명 중복·유사명 검토에서 기존 연결을 확인하고 하나로 정리한 뒤 저장해 주세요. 기존 규칙은 자동 삭제하지 않았습니다.`);
+  }
+}
+function confirmSimilarJangkiAlias(alias,code){
+  alias=norm(alias);code=norm(code);
+  const others=customerRuleRows().filter(r=>isJangkiAuditRule(r)&&norm(r.key)!==alias&&jangkiAuditSimilar(alias,r.key));
+  if(!others.length)return true;
+  const names=[...new Set(others.map(r=>`${r.key}${r.code?' ('+r.code+')':''}`))].slice(0,6);
+  return confirm(`비슷한 장끼 거래처명이 있습니다.\n\n새 매칭: ${alias} → ${code}\n검토대상: ${names.join(' / ')}\n\n같은 거래처를 중복 연결하지 않는지 확인했나요? 서로 다른 거래처로 판단해 저장하려면 확인을 누르세요.`);
+}
+function validateNewJangkiAlias(alias,code){
+  assertSingleJangkiCustomerCode(alias,code);
+  if(!confirmSimilarJangkiAlias(alias,code))throw new Error('유사 장끼 거래처명 확인으로 저장을 취소했습니다.');
+}
+function renderCustomerMatchAudit(){
+  const box=$('rulesCustomerAuditList'),summary=$('rulesCustomerAuditSummary');if(!box||!summary)return;
+  const all=customerMatchAuditRows(),f=$('rulesCustomerAuditFilter')?.value||'all',q=norm($('rulesCustomerAuditSearch')?.value).toLowerCase();
+  const rows=all.filter(r=>(f==='all'||r.kind===f)&&(!q||[...r.names,r.codes,r.note].some(v=>String(v).toLowerCase().includes(q))));
+  const duplicates=all.filter(r=>r.kind==='duplicate').length,similar=all.length-duplicates;
+  summary.innerHTML=`<span>전체 검토 <b>${all.length.toLocaleString()}건</b></span><span>중복·충돌 <b>${duplicates.toLocaleString()}건</b></span><span>유사명 <b>${similar.toLocaleString()}건</b></span><span>표시 ${rows.length.toLocaleString()}건</span>`;
+  if(!rows.length){box.innerHTML='<div class="jobEmpty">해당 조건의 검토대상이 없습니다. 저장된 규칙은 변경하지 않았습니다.</div>';return}
+  box.innerHTML=`<table><thead><tr><th>검토 유형</th><th>장끼 거래처명 (클릭해 규칙 수정)</th><th>연결된 코드</th><th>검토할 내용</th></tr></thead><tbody>${rows.slice(0,350).map(r=>`<tr><td class="ruleAuditType">${esc(r.type)}</td><td class="ruleAuditNames">${r.names.map(n=>`<button type="button" onclick="openCustomerMatchAuditRule('${escAttr(n)}')" title="${escAttr(n)} 규칙 수정">${esc(n)}</button>`).join('')}</td><td class="rulesCode">${esc(r.codes||'-')}</td><td>${esc(r.note)}</td></tr>`).join('')}</tbody></table>${rows.length>350?`<div class="rulesHint">표시는 상위 350건으로 제한했어. 나머지는 검토목록 엑셀에서 확인해 줘.</div>`:''}`;
+}
+window.openCustomerMatchAuditRule=function(key){
+  const rows=customerRuleRows(),r=rows.find(v=>norm(v.key)===norm(key));
+  const el=$('rulesCustomerBox');if(el)el.open=true;
+  $('rulesCustomerAlias').value=norm(key);
+  $('rulesCustomerTarget').value=r?.source==='ambiguous'?'':norm(r?.code||'');
+  $('rulesCustomerSearch').value=norm(key);
+  $('rulesCustomerFilter').value='all';ruleManagerState.customerPage=1;renderCustomerRules();
+  el?.scrollIntoView({behavior:'smooth',block:'start'});
+  $('rulesCustomerAlias').focus();
+};
+function downloadCustomerMatchAuditExcel(){
+  try{
+    const issues=customerMatchAuditRows(),wb=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['검토유형','장끼 거래처명','연결 이카운트 거래처코드','검토 사유'],...issues.map(r=>[r.type,r.names.join(' / '),r.codes,r.note])]),'장끼거래처매칭검토');
+    XLSX.writeFile(wb,`장끼거래처_매칭검토_${new Date().toISOString().slice(0,10).replace(/-/g,'')}.xlsx`);
+  }catch(e){alert(e?.message||e)}
+}
+
 function itemRuleRows(){
   const keys=new Set([...(cloud.itemMap?.keys?.()||[]),...(cloud.aliases?.keys?.()||[])]),rows=[];
   for(const key of keys){
@@ -2152,7 +2296,7 @@ function renderShinsangRules(){
   if(!rows.length){box.innerHTML='<div class="jobEmpty">저장된 신상마켓 입금명 영구매칭이 없습니다.</div>';return}
   box.innerHTML=`<table><thead><tr><th>입금 기재내용</th><th>매칭키</th><th>연결 거래처코드</th><th>거래처명</th><th>관리</th></tr></thead><tbody>${rows.map(r=>`<tr><td><b>${esc(r.description||r.aliasKey)}</b></td><td class="rulesCode">${esc(r.aliasKey||'')}</td><td class="rulesCode">${esc(r.code||'')}</td><td>${esc(r.name||'')}</td><td><div class="ruleActions"><button class="btn light" onclick="editShinsangRule('${escAttr(r.aliasKey)}')">수정</button><button class="btn light" onclick="deleteShinsangRule('${escAttr(r.aliasKey)}')">삭제</button></div></td></tr>`).join('')}</tbody></table>`;
 }
-function renderRulesDashboard(){renderRulesSummary();renderCustomerRules();renderItemRules();renderVatRules();renderShinsangRules()}
+function renderRulesDashboard(){renderRulesSummary();renderCustomerMatchAudit();renderCustomerRules();renderItemRules();renderVatRules();renderShinsangRules()}
 function setRuleStatus(id,msg,kind=''){const el=$(id);if(!el)return;el.className='ruleStatus '+kind;el.innerHTML=msg}
 async function saveCustomerRuleFromManager(){try{
   if(!user)throw new Error('로그인 후 저장해 주세요.');
@@ -2168,6 +2312,7 @@ async function saveCustomerRuleFromManager(){try{
     data={alias,targetName:'',targetJangkiName:'',manualCode:q,allowMissingCode:true,manualCodeExplicit:true,disabled:false,source:'rulesManagerManualCode',updatedAt:firebase.firestore.FieldValue.serverTimestamp()};
     msg=`✓ <b>${esc(alias)}</b> → 수기 거래처코드 <b>${esc(q)}</b> 저장완료 · 최신 거래처리스트에 없어도 사용`;
   }
+  validateNewJangkiAlias(alias,data.manualCode);
   await userCol('customerAliases').doc(safeId(alias)).set(data,{merge:false});
   cloud.customerAliases.set(alias,{...data,updatedAt:null});
   setRuleStatus('rulesCustomerStatus',msg,'ok');
@@ -2189,6 +2334,10 @@ window.editShinsangRule=function(key){const r=shinsangDepositAliases.get(key);$(
 window.deleteShinsangRule=async function(key){try{if(!user)throw new Error('로그인이 필요합니다.');if(!confirm(`${shinsangDepositAliases.get(key)?.description||key} 영구매칭을 삭제할까요?`))return;await userCol('shinsangDepositAliases').doc(safeId(key)).delete();shinsangDepositAliases.delete(key);renderRulesDashboard()}catch(e){alert(e.message||e)}}
 function downloadAllRulesExcel(){try{const wb=XLSX.utils.book_new();const c=customerRuleRows(),i=itemRuleRows(),v=vatRuleRows(),sh=[...(shinsangDepositAliases||new Map()).values()];XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['원본/장끼 거래처명','연결 거래처코드','이카운트 거래처명','장끼명','출처','설명'],...c.map(r=>[r.key,r.code,r.name,r.jangki,r.source,r.note])]),'거래처규칙');XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['원본/장끼 품목명','연결 품목코드','이카운트 품목명','출처','설명'],...i.map(r=>[r.key,r.code,r.name,r.source,r.note])]),'품목규칙');XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['거래처/적용대상','거래처코드','적용값','출처','설명'],...v.map(r=>[r.key,r.code,r.mode?vatModeText(r.mode):'자동적용 안 함',r.source,r.note])]),'VAT규칙');XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['입금 기재내용','매칭키','거래처코드','거래처명','장끼거래처명'],...sh.map(r=>[r.description||r.aliasKey,r.aliasKey,r.code,r.name,r.jangkiName||''])]),'신상마켓입금매칭');XLSX.writeFile(wb,`매출자동화_전체규칙_${new Date().toISOString().slice(0,10).replace(/-/g,'')}.xlsx`)}catch(e){alert(e.message||e)}}
 function setupRuleManager(){
+  $('rulesCustomerAuditSearch')?.addEventListener('input',renderCustomerMatchAudit);
+  $('rulesCustomerAuditFilter')?.addEventListener('change',renderCustomerMatchAudit);
+  $('rulesCustomerAuditRefresh')?.addEventListener('click',renderCustomerMatchAudit);
+  $('rulesCustomerAuditExport')?.addEventListener('click',downloadCustomerMatchAuditExcel);
   $('rulesCustomerSave')?.addEventListener('click',saveCustomerRuleFromManager);$('rulesItemSave')?.addEventListener('click',saveItemRuleFromManager);$('rulesVatSave')?.addEventListener('click',saveVatRuleFromManager);$('rulesShinsangSave')?.addEventListener('click',saveShinsangRuleFromManager);$('rulesExportBtn')?.addEventListener('click',downloadAllRulesExcel);
   $('rulesCustomerClear')?.addEventListener('click',()=>{$('rulesCustomerAlias').value='';$('rulesCustomerTarget').value=''});$('rulesItemClear')?.addEventListener('click',()=>{$('rulesItemAlias').value='';$('rulesItemTarget').value=''});$('rulesVatClear')?.addEventListener('click',()=>{$('rulesVatCustomer').value=''});$('rulesShinsangClear')?.addEventListener('click',()=>{$('rulesShinsangAlias').value='';$('rulesShinsangTarget').value=''});
   $('rulesCustomerSearch')?.addEventListener('input',()=>{ruleManagerState.customerPage=1;renderCustomerRules()});$('rulesCustomerFilter')?.addEventListener('change',()=>{ruleManagerState.customerPage=1;renderCustomerRules()});$('rulesCustomerPrev')?.addEventListener('click',()=>{ruleManagerState.customerPage--;renderCustomerRules()});$('rulesCustomerNext')?.addEventListener('click',()=>{ruleManagerState.customerPage++;renderCustomerRules()});
@@ -2586,7 +2735,7 @@ async function downloadOperationalBackup(reason='백업 데이터 다운로드',
   setDataSafetyStatus(`${scopeText} 운영데이터 ZIP 백업 준비 중…`);
   const zip=new JSZip();
   const d=new Date(),stamp=`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}_${String(d.getHours()).padStart(2,'0')}${String(d.getMinutes()).padStart(2,'0')}`;
-  const manifest={schemaVersion:OPERATIONAL_BACKUP_ZIP_SCHEMA,app:'autoecount-ay',format:'operational-backup-zip',appVersion:'v4.86',createdAtIso:d.toISOString(),createdAtMs:d.getTime(),reason,
+  const manifest={schemaVersion:OPERATIONAL_BACKUP_ZIP_SCHEMA,app:'autoecount-ay',format:'operational-backup-zip',appVersion:'v4.87',createdAtIso:d.toISOString(),createdAtMs:d.getTime(),reason,
     selection:{mode:scope.full?'full':'partial',categoryIds:scope.categoryIds},
     collections:{},counts:{},parts:[],localStorage:{},settingsScopeIds:scope.full?null:[...scope.settingsIds],
     notes:{scope:scope.full?'기존 백업 범위의 전체 운영데이터':'선택한 메뉴의 기존 운영 백업 범위',excluded:'매출변환 작업 원본 Excel/Firestore job 원본 청크, 과거 수동저장본 및 현재 사용하지 않는 미수 거래이력 버전은 제외(서버 데이터는 유지)'},
@@ -4325,6 +4474,7 @@ async function saveCustomerAlias(i,alias){
       message=`<b>${esc(alias)}</b> → 거래처코드 <b>${esc(val)}</b>로 수기매칭했습니다. 이 코드는 최신 거래처리스트에 없어도 사용자가 직접 지정한 코드로 계속 변환됩니다.`;
     }
 
+    validateNewJangkiAlias(alias,data.manualCode);
     await userCol('customerAliases').doc(safeId(alias)).set(data,{merge:true});
     cloud.customerAliases.set(norm(alias),{...data,updatedAt:null});renderRulesDashboard();
     await processAll(state.parsed?.ticketOverrides||{});
@@ -4353,6 +4503,7 @@ async function saveCustomerDuplicateAlias(groupIndex){
       updatedAt:firebase.firestore.FieldValue.serverTimestamp()
     };
 
+    validateNewJangkiAlias(g.alias,data.manualCode);
     await userCol('customerAliases').doc(safeId(g.alias)).set(data,{merge:true});
     cloud.customerAliases.set(norm(g.alias),{...data,updatedAt:null});renderRulesDashboard();
 
