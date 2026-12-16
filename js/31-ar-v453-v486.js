@@ -117,10 +117,11 @@ loadCloudData=async function(){
       cloud.customerPending=null;
       showCustomerNotice('거래처 검토자료 불러오기 실패',[e.message||String(e)]);
     }
+    // v5.0 (B): 로그인할 때도 저장된 거래처규칙을 서버에서 지우지 않는다(보존).
     loadingStage('기존 거래처 규칙');
     try{await pruneUngroupedCustomerAliases()}catch(e){
-      console.error('그룹 미설정 거래처규칙 정리 실패',e);
-      showCustomerNotice('거래처규칙 정리 확인',['그룹 미설정 규칙의 서버 삭제가 완료되지 않았습니다. 다시 로그인하거나 거래처리스트 업데이트를 실행해 주세요.']);
+      console.error('거래처규칙 확인 실패',e);
+      showCustomerNotice('거래처규칙 확인',['저장된 거래처규칙을 확인하지 못했습니다. 규칙은 삭제되지 않았습니다.']);
     }
     // 유사명 전체 대조는 규칙관리 탭에 들어올 때 진행해 첫 화면을 막지 않는다.
     updateMasterStats();

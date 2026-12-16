@@ -18,31 +18,119 @@ function customerAsOf(v){
 }
 function customerDayBefore(s){const d=new Date(+s.slice(0,4),+s.slice(4,6)-1,+s.slice(6,8)-1);return `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`}
 function customerEndOfMonth(y,m){return `${y}${String(m).padStart(2,'0')}${String(new Date(y,m,0).getDate()).padStart(2,'0')}`}
-function customerAppliedPeriod(raw){
+/* v5.0 (F): 적용일 칸에 글자·기호가 섞여 있어도 날짜를 최대한 안전하게 읽어낸다.
+   끝나는 날짜(26.3.31)와 '~' 뒤의 종료일을 버리지 않고, '폐업26.2.13'(폐업일까지)·
+   '6월부터'(연도 생략)·'26.3.31까지'·'26.1~26.3'(월 단위 기간)도 기간으로 해석한다.
+   날짜를 읽을 수 없을 때만 예전처럼 해석 불가(uncertain)로 남긴다. */
+function customerAppliedRefParts(ref){
+  const s=String(ref??'').replace(/\D/g,'');
+  if(/^\d{8}$/.test(s))return {y:+s.slice(0,4),m:+s.slice(4,6),d:+s.slice(6,8)};
+  const now=new Date();
+  return {y:now.getFullYear(),m:now.getMonth()+1,d:now.getDate()};
+}
+function customerAppliedDateOk(p){
+  if(!p||p.m<1||p.m>12)return false;
+  if(p.d==null)return true;
+  // 2월 29일까지 허용하려고 윤년(2000년) 기준 일수를 쓴다.
+  return p.d>=1&&p.d<=new Date(2000,p.m,0).getDate();
+}
+/* 한 구간(예: '26.1.1', '26.1', '3.31', '6월', '26년6월')에서 날짜 하나를 뽑는다. */
+function customerAppliedSegmentDate(seg){
+  const s=String(seg||'');
+  const m=s.match(/(\d{1,4})\s*(?:년|[.\/-])\s*(\d{1,2})(?:\s*(?:월|[.\/-])\s*(\d{1,2}))?\s*일?/);
+  if(m){
+    const g1=String(m[1]),g2=+m[2],g3=m[3]!=null?+m[3]:null;
+    if(g1.length>=2){
+      const y=g1.length===4?+g1:2000+ +g1;
+      const cand={y,m:g2,d:g3};
+      if(y>=1990&&y<=2099&&customerAppliedDateOk(cand))return cand;
+    }
+    // '3.31'처럼 연도 없이 월.일만 적은 경우
+    const monthFirst={y:null,m:+g1,d:g2};
+    if(g1.length<=2&&customerAppliedDateOk(monthFirst))return monthFirst;
+  }
+  const mm=s.match(/(\d{1,2})\s*월(?:\s*(\d{1,2})\s*일?)?/);
+  if(mm){
+    const cand={y:null,m:+mm[1],d:mm[2]!=null?+mm[2]:null};
+    if(customerAppliedDateOk(cand))return cand;
+  }
+  return null;
+}
+function customerAppliedStartYmd(p){
+  if(!p||!customerAppliedDateOk(p)||p.y<1990||p.y>2099)return '';
+  return `${p.y}${String(p.m).padStart(2,'0')}${String(p.d||1).padStart(2,'0')}`;
+}
+function customerAppliedEndYmd(p){
+  if(!p||!customerAppliedDateOk(p)||p.y<1990||p.y>2099)return '';
+  return p.d!=null?`${p.y}${String(p.m).padStart(2,'0')}${String(p.d).padStart(2,'0')}`:customerEndOfMonth(p.y,p.m);
+}
+/* 연도가 생략된 시작일('6월부터')은 거래일 기준 가장 최근에 지난 그 달로 본다. */
+function customerAppliedStartYear(p,ref){
+  return (ref.m*100+ref.d)>=(p.m*100+(p.d||1))?ref.y:ref.y-1;
+}
+function customerAppliedPeriod(raw,ref){
   const text=norm(raw).replace(/\s/g,'');
   // 이카운트 엑셀에서 비어 있는 적용일이나 '-' 표시는 미지정으로 취급한다.
   if(!text||/^[\-–—]+$/.test(text))return {start:'',end:'',label:'',known:false,unspecified:true};
-  // '폐업26.2.13'은 날짜 변경 규칙이 아니라 폐업 메모이므로 적용일로 취급하지 않는다.
-  if(/폐업|휴업|^x$/i.test(text))return {start:'',end:'',label:text,known:false,uncertain:true};
-  const m=text.match(/(20\d{2}|\d{2})\s*(?:년|[./-])\s*(\d{1,2})(?:\s*(?:월|[./-])\s*(\d{1,2})일?)?/);
-  if(!m)return {start:'',end:'',label:text,known:false,uncertain:true};
-  const y=+m[1] < 100 ? 2000 + +m[1] : +m[1], mo=+m[2],day=m[3]?+m[3]:null;
-  if(mo<1||mo>12||(day!==null&&(day<1||day>new Date(y,mo,0).getDate())))return {start:'',end:'',label:text,known:false,uncertain:true};
-  const first=`${y}${String(mo).padStart(2,'0')}${String(day||1).padStart(2,'0')}`;
-  const last=day?first:customerEndOfMonth(y,mo);
-  const only=/만/.test(text),through=/까지/.test(text)||(/^[~〜]/.test(text)&&!text.endsWith('~'));
-  const from=/[~〜]/.test(text)&&!through||/다시/.test(text);
-  return {start:through&&!only?'':first,end:through||only?last:'',label:text,known:true,unspecified:false,precision:day?'day':'month',open:from};
+  // 'x'만 적힌 칸은 날짜가 아니라 확인불가 표시다.
+  if(/^[xX×]$/.test(text))return {start:'',end:'',label:text,known:false,uncertain:true};
+  const unknown={start:'',end:'',label:text,known:false,uncertain:true};
+  // '부터~까지'를 '~' 기간 표기로 바꿔 시작/종료를 나눠 읽는다.
+  const normalized=text.replace(/부터/g,'~').replace(/까지/g,'').replace(/[〜]/g,'~');
+  const parts=normalized.split('~');
+  if(parts.length>2)return unknown;
+  const refParts=customerAppliedRefParts(ref);
+  const till=/까지|폐업|휴업/.test(text),only=/만/.test(text)&&!/만원/.test(text),closed=/폐업|휴업/.test(text);
+  if(parts.length===2){
+    const start=parts[0]?customerAppliedSegmentDate(parts[0]):null;
+    const end=parts[1]?customerAppliedSegmentDate(parts[1]):null;
+    if((parts[0]&&!start)||(parts[1]&&!end)||(!start&&!end))return unknown;
+    let sY=start?start.y:null,eY=end?end.y:null;
+    if(start&&end){
+      if(sY==null&&eY==null){eY=refParts.y+(start.m>end.m?1:0);sY=start.m>end.m?refParts.y:eY;}
+      else if(sY==null)sY=start.m>end.m?eY-1:eY;
+      else if(eY==null)eY=end.m<start.m?sY+1:sY;
+    }else if(start)sY=start.y!=null?start.y:customerAppliedStartYear(start,refParts);
+    else if(end)eY=end.y!=null?end.y:refParts.y;
+    const startYmd=start?customerAppliedStartYmd({...start,y:sY}):'';
+    const endYmd=end?customerAppliedEndYmd({...end,y:eY}):'';
+    if((start&&!startYmd)||(end&&!endYmd))return unknown;
+    return {start:startYmd,end:endYmd,label:text,known:true,unspecified:false,precision:(start?.d||end?.d)?'day':'month',open:!end,endOnly:!start};
+  }
+  const part=customerAppliedSegmentDate(parts[0]);
+  if(!part)return unknown;
+  if(till&&!only){ // '26.3.31까지', '폐업26.2.13' → 그 날까지만 유효한 기간으로 본다.
+    const y=part.y!=null?part.y:refParts.y;
+    const end=customerAppliedEndYmd({...part,y});
+    if(!end)return unknown;
+    return {start:'',end,label:text,known:true,unspecified:false,precision:part.d?'day':'month',open:false,endOnly:true,closed};
+  }
+  const y=part.y!=null?part.y:customerAppliedStartYear(part,refParts);
+  const start=customerAppliedStartYmd({...part,y});
+  if(!start)return unknown;
+  const end=only?customerAppliedEndYmd({...part,y}):'';
+  return {start,end,label:text,known:true,unspecified:false,precision:part.d?'day':'month',open:!end,only};
 }
 function customerEffectiveCandidates(alias,saved=null,rows=cloud.runtimeCustomers||[]){
   alias=norm(alias);const idx=customerEffectiveIndex(rows);
   const pull=(map,key)=>map.get(norm(key))||[];
-  // 장끼명이 가장 우선. 거래처명이 우연히 같은 별개 업체는 섞지 않는다.
-  let list=pull(idx.byJangki,alias),via='jangki';
-  if(!list.length&&saved?.targetJangkiName){list=pull(idx.byJangki,saved.targetJangkiName);via='savedJangki'}
-  if(!list.length&&saved?.targetName){list=pull(idx.byName,saved.targetName);via='savedEcount'}
-  if(!list.length){list=pull(idx.byName,alias);via='ecountName'}
-  if(!list.length&&saved?.manualCode){list=pull(idx.byCode,saved.manualCode);via='savedCode'}
+  const unique=list=>{const seen=new Set(),out=[];for(const c of list){if(!c||seen.has(c))continue;seen.add(c);out.push(c)}return out};
+  const nameRows=unique([...pull(idx.byJangki,alias),...pull(idx.byName,alias)]);
+  const nameCodes=[...new Set(nameRows.map(c=>norm(c.code)).filter(Boolean))];
+  // v5.0 (E): 장끼명이 있는 업체와 이카운트명만 같은 '다른 업체'가 겹치면
+  // 한쪽 코드로 조용히 확정하지 않는다. 두 후보를 모두 적용일 판정에 넣어
+  // 같은 날짜에 둘 다 유효하면 검수(ambiguous)로 올려 사용자가 고르게 한다.
+  const conflictCodes=nameCodes.length>1?nameCodes:[];
+  let list,via;
+  if(conflictCodes.length){list=nameRows;via='nameConflict'}
+  else{
+    // 장끼명이 가장 우선. 거래처명이 우연히 같은 별개 업체는 섞지 않는다.
+    list=pull(idx.byJangki,alias);via='jangki';
+    if(!list.length&&saved?.targetJangkiName){list=pull(idx.byJangki,saved.targetJangkiName);via='savedJangki'}
+    if(!list.length&&saved?.targetName){list=pull(idx.byName,saved.targetName);via='savedEcount'}
+    if(!list.length){list=pull(idx.byName,alias);via='ecountName'}
+    if(!list.length&&saved?.manualCode){list=pull(idx.byCode,saved.manualCode);via='savedCode'}
+  }
   // 같은 장끼명의 이전 코드(G열 장끼명)와 새 코드(E열 거래처명·G열 공란)가
   // 각각 다른 열로 조회되는 경우, 사용자가 직접 저장한 코드를 반드시 기간 비교에 포함한다.
   // 여기서 추가하는 것은 '사용자가 지정한 코드'뿐이다. 별개의 거래처를 이름 유사성으로 합치지 않는다.
@@ -55,10 +143,10 @@ function customerEffectiveCandidates(alias,saved=null,rows=cloud.runtimeCustomer
     }
   }
   // 삭제/재업로드 등으로 같은 코드가 여러 줄 있어도 원본 행은 유지해 기간만 평가한다.
-  return {rows:list.filter(c=>!c.use||norm(c.use)==='YES'),via};
+  return {rows:list.filter(c=>!c.use||norm(c.use)==='YES'),via,conflictCodes};
 }
 function customerChooseByAppliedDate(records,rawDate){
-  const date=customerAsOf(rawDate),group=records.map(c=>({...c,_period:customerAppliedPeriod(c.applied||'')}));
+  const date=customerAsOf(rawDate),group=records.map(c=>({...c,_period:customerAppliedPeriod(c.applied||'',date)}));
   const dated=group.filter(c=>c._period.start),uniqueStarts=[...new Set(dated.map(c=>c._period.start))].sort();
   const firstStart=uniqueStarts[0]||'',datedSelected=[],undatedSelected=[];
   for(const c of group){
@@ -144,6 +232,8 @@ function resolveCustomerAtDate(maps,name,date){
     if(alias?.manualCode){const selected=customerChooseByAppliedDate(candidates.rows.filter(x=>norm(x.code)===norm(alias.manualCode)),asOf);
       if(selected.ok)return {...selected,via:'userSelectedCode'};
     }
+    // v5.0 (E): 이름이 겹치는 다른 업체 때문이면 검수 화면에서 둘 중 고를 수 있게 사유를 밝혀 준다.
+    if(candidates.conflictCodes?.length>1)return {...choice,nameConflict:true,values:[...candidates.conflictCodes],detail:`'${key}' 이름이 서로 다른 거래처 ${candidates.conflictCodes.length}곳에 겹칩니다(코드 ${candidates.conflictCodes.join(' / ')}). 둘 중 어느 거래처인지 선택해 주세요.`};
     return choice;
   }
   if(history)return history;
@@ -156,9 +246,10 @@ function customerEffectiveRulePreview(key,asOf){
   const alias=cloud.customerAliases?.get(norm(key));
   const result=resolveCustomerAtDate(cloud.customerMaps||{},key,asOf);
   const target=result.ok?(customerEffectiveIndex().byCode.get(result.value)||[])[0]:null;
-  const raw=customerEffectiveCandidates(key,alias).rows;
-  const periods=raw.map(c=>({code:norm(c.code),name:c.name,applied:c.applied||'',period:customerAppliedPeriod(c.applied||'')}));
-  return {result,target,periods};
+  const candidates=customerEffectiveCandidates(key,alias);
+  const raw=candidates.rows;
+  const periods=raw.map(c=>({code:norm(c.code),name:c.name,applied:c.applied||'',period:customerAppliedPeriod(c.applied||'',asOf)}));
+  return {result,target,periods,conflictCodes:candidates.conflictCodes||[]};
 }
 function customerMismatchWarnings(names,asOf){
   const bad=[];
