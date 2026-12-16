@@ -20,7 +20,8 @@ function customerDayBefore(s){const d=new Date(+s.slice(0,4),+s.slice(4,6)-1,+s.
 function customerEndOfMonth(y,m){return `${y}${String(m).padStart(2,'0')}${String(new Date(y,m,0).getDate()).padStart(2,'0')}`}
 function customerAppliedPeriod(raw){
   const text=norm(raw).replace(/\s/g,'');
-  if(!text)return {start:'',end:'',label:'',known:false,unspecified:true};
+  // 이카운트 엑셀에서 비어 있는 적용일이나 '-' 표시는 미지정으로 취급한다.
+  if(!text||/^[\-–—]+$/.test(text))return {start:'',end:'',label:'',known:false,unspecified:true};
   // '폐업26.2.13'은 날짜 변경 규칙이 아니라 폐업 메모이므로 적용일로 취급하지 않는다.
   if(/폐업|휴업|^x$/i.test(text))return {start:'',end:'',label:text,known:false,uncertain:true};
   const m=text.match(/(20\d{2}|\d{2})\s*(?:년|[./-])\s*(\d{1,2})(?:\s*(?:월|[./-])\s*(\d{1,2})일?)?/);
@@ -42,13 +43,24 @@ function customerEffectiveCandidates(alias,saved=null,rows=cloud.runtimeCustomer
   if(!list.length&&saved?.targetName){list=pull(idx.byName,saved.targetName);via='savedEcount'}
   if(!list.length){list=pull(idx.byName,alias);via='ecountName'}
   if(!list.length&&saved?.manualCode){list=pull(idx.byCode,saved.manualCode);via='savedCode'}
+  // 같은 장끼명의 이전 코드(G열 장끼명)와 새 코드(E열 거래처명·G열 공란)가
+  // 각각 다른 열로 조회되는 경우, 사용자가 직접 저장한 코드를 반드시 기간 비교에 포함한다.
+  // 여기서 추가하는 것은 '사용자가 지정한 코드'뿐이다. 별개의 거래처를 이름 유사성으로 합치지 않는다.
+  if(saved?.manualCode){
+    const selected=pull(idx.byCode,saved.manualCode);
+    if(selected.length){
+      const seen=new Set(list);
+      list=[...list,...selected.filter(c=>!seen.has(c))];
+      if(via==='jangki')via='jangkiAndSavedCode';
+    }
+  }
   // 삭제/재업로드 등으로 같은 코드가 여러 줄 있어도 원본 행은 유지해 기간만 평가한다.
   return {rows:list.filter(c=>!c.use||norm(c.use)==='YES'),via};
 }
 function customerChooseByAppliedDate(records,rawDate){
   const date=customerAsOf(rawDate),group=records.map(c=>({...c,_period:customerAppliedPeriod(c.applied||'')}));
   const dated=group.filter(c=>c._period.start),uniqueStarts=[...new Set(dated.map(c=>c._period.start))].sort();
-  const firstStart=uniqueStarts[0]||'',selected=[];
+  const firstStart=uniqueStarts[0]||'',datedSelected=[],undatedSelected=[];
   for(const c of group){
     const p=c._period;
     if(p.uncertain){ // x·폐업일·해석 불가 적용일은 임의로 날짜를 확정하지 않는다.
@@ -56,13 +68,17 @@ function customerChooseByAppliedDate(records,rawDate){
     }
     if(p.start&&date<p.start)continue;
     if(p.end&&date>p.end)continue;
-    if(!p.start&&!p.end&&firstStart&&date>=firstStart)continue; // 날짜 없는 구코드는 시작일이 있는 새 코드보다 먼저 적용
+    if(!p.start&&!p.end&&firstStart&&date>=firstStart)continue; // 날짜 없는 코드는 새 코드 시작일 이전에만 기본값으로 사용
     if(p.start&&!p.end){
       const next=uniqueStarts.find(s=>s>p.start);
       if(next&&date>=next)continue; // 다음 코드의 적용 시작일 이전까지만 사용
     }
-    selected.push(c);
+    if(p.unspecified)undatedSelected.push(c);
+    else datedSelected.push(c);
   }
+  // 기간이 명시된 과거 코드가 유효할 때는 그 코드를 우선하고,
+  // 명시된 기간이 끝나면 적용일 미지정 코드가 기본값이 된다.
+  const selected=datedSelected.length?datedSelected:undatedSelected;
   const byCode=new Map();for(const c of selected){if(!byCode.has(norm(c.code)))byCode.set(norm(c.code),c)}
   if(byCode.size===1){const c=byCode.values().next().value;return {ok:true,value:norm(c.code),customer:c,period:c._period,via:'effectiveDate'}}
   if(byCode.size>1)return {ok:false,type:'ambiguous',values:[...byCode.keys()],detail:`${date} 적용일의 거래처코드가 겹칩니다.`};
