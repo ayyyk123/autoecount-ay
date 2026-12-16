@@ -16,7 +16,7 @@ async function downloadOperationalBackup(reason='백업 데이터 다운로드',
   setDataSafetyStatus(`${scopeText} 운영데이터 ZIP 백업 준비 중…`);
   const zip=new JSZip();
   const d=new Date(),stamp=`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}_${String(d.getHours()).padStart(2,'0')}${String(d.getMinutes()).padStart(2,'0')}`;
-  const manifest={schemaVersion:OPERATIONAL_BACKUP_ZIP_SCHEMA,app:'autoecount-ay',format:'operational-backup-zip',appVersion:'v4.93',createdAtIso:d.toISOString(),createdAtMs:d.getTime(),reason,
+  const manifest={schemaVersion:OPERATIONAL_BACKUP_ZIP_SCHEMA,app:'autoecount-ay',format:'operational-backup-zip',appVersion:'v4.94',createdAtIso:d.toISOString(),createdAtMs:d.getTime(),reason,
     selection:{mode:scope.full?'full':'partial',categoryIds:scope.categoryIds},
     collections:{},counts:{},parts:[],localStorage:{},settingsScopeIds:scope.full?null:[...scope.settingsIds],
     notes:{scope:scope.full?'기존 백업 범위의 전체 운영데이터':'선택한 메뉴의 기존 운영 백업 범위',excluded:'매출변환 작업 원본 Excel/Firestore job 원본 청크, 과거 수동저장본 및 현재 사용하지 않는 미수 거래이력 버전은 제외(서버 데이터는 유지)'},

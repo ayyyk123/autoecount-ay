@@ -841,3 +841,12 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
 #rulesCustomerUpdateReviewBox .ruleReviewDecision{font-size:12px;color:var(--text-secondary,#64748b)}
 #rulesCustomerUpdateReviewBox .reviewPendingCount{font-size:12px;font-weight:500;margin-left:7px;color:#0369a1}
 #rulesCustomerUpdateReviewBox .ruleAuditList{max-height:55vh;overflow:auto}
+
+/* v4.94: 거래처리스트 변경 검토 다중선택 */
+#rulesCustomerReviewBulkBar{position:sticky;top:0;z-index:2;background:#fff;border-bottom:1px solid #e2e8f0;gap:7px;padding:8px 2px}
+#rulesCustomerReviewBulkBar .btn{font-size:11px;padding:7px 10px}
+#rulesCustomerReviewBulkBar #rulesCustomerReviewSelectedCount{min-width:68px;margin:0 4px;font-size:12px}
+#rulesCustomerUpdateReviewBox .customerUpdateReviewTable .ruleAuditCheck{width:36px;min-width:36px;white-space:nowrap;padding:9px 6px}
+#rulesCustomerUpdateReviewBox .customerUpdateReviewTable .ruleAuditCheck input{width:16px;height:16px;cursor:pointer;accent-color:#4f46e5}
+#rulesCustomerUpdateReviewBox .customerUpdateReviewTable td:nth-child(2){min-width:165px}
+#rulesCustomerUpdateReviewBox .customerUpdateReviewTable td:first-child{min-width:36px}

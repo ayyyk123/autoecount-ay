@@ -328,16 +328,60 @@ function customerMasterRuleDiffs(nextEntries){
   const order={'정보 변경':0,'목록에서 제외':1,'새 규칙':2};
   return diffs.sort((a,b)=>(order[a.category]||0)-(order[b.category]||0)||a.key.localeCompare(b.key,'ko'));
 }
-/* 변경사항: 규칙관리 검토함에서 한 건씩 '새 정보 적용' / '기존 유지' 결정한다. */
+/* v4.94: 규칙관리 거래처 변경검토를 한 건 또는 체크박스 다중선택으로 처리한다.
+   체크는 현재 화면(최대 250건)만 선택하며, 검토 결과 저장과 운영 반영은 분리한다. */
 let customerReviewSaving=false;
+const customerReviewSelectedKeys=new Set();
+let customerReviewSelectionVersion='';
+function resetCustomerMasterReviewSelection(){customerReviewSelectedKeys.clear()}
+function syncCustomerMasterReviewSelectionVersion(p){
+  const version=String(p?.meta?.version||'');
+  if(customerReviewSelectionVersion!==version){customerReviewSelectionVersion=version;resetCustomerMasterReviewSelection()}
+  const valid=new Set((p?.diffs||[]).map(d=>d.key));
+  for(const key of customerReviewSelectedKeys)if(!valid.has(key))customerReviewSelectedKeys.delete(key);
+}
+function updateCustomerMasterReviewBulkControls(visible,stale){
+  const selected=customerReviewSelectedKeys.size;
+  const count=$('rulesCustomerReviewSelectedCount');
+  if(count)count.textContent=`선택 ${selected.toLocaleString()}건`;
+  for(const id of ['rulesCustomerReviewBulkApply','rulesCustomerReviewBulkKeep','rulesCustomerReviewBulkClear']){
+    const b=$(id);if(b)b.disabled=customerReviewSaving||stale||!selected;
+  }
+  const select=$('rulesCustomerReviewSelectVisible');if(select)select.disabled=customerReviewSaving||stale||!visible.length;
+  const clear=$('rulesCustomerReviewClearSelection');if(clear)clear.disabled=customerReviewSaving||!selected;
+  const check=$('rulesCustomerReviewSelectAllVisible');
+  if(check){
+    const num=visible.filter(d=>customerReviewSelectedKeys.has(d.key)).length;
+    check.checked=!!visible.length&&num===visible.length;
+    check.indeterminate=num>0&&num<visible.length;
+    check.disabled=customerReviewSaving||stale||!visible.length;
+  }
+}
+function toggleCustomerMasterReviewSelectionByIndex(index,checked){
+  if(customerReviewSaving)return;
+  const row=window._customerMasterReviewVisibleRows?.[Number(index)];
+  if(!row)return;
+  if(checked)customerReviewSelectedKeys.add(row.key);
+  else customerReviewSelectedKeys.delete(row.key);
+  updateCustomerMasterReviewBulkControls(window._customerMasterReviewVisibleRows||[],
+    cloud.customerPending?.meta?.sourceVersion!==String(cloud.customerMasterMeta?.version||''));
+}
+function toggleCustomerMasterReviewVisibleAll(checked){
+  if(customerReviewSaving)return;
+  const rows=window._customerMasterReviewVisibleRows||[];
+  for(const row of rows){if(checked)customerReviewSelectedKeys.add(row.key);else customerReviewSelectedKeys.delete(row.key)}
+  renderPendingCustomerMasterReview();
+}
+function selectCustomerMasterReviewVisible(){toggleCustomerMasterReviewVisibleAll(true)}
 function renderPendingCustomerMasterReview(){
   const box=$('rulesCustomerUpdateReviewBox'),list=$('rulesCustomerUpdateReviewList'),sum=$('rulesCustomerUpdateReviewSummary');
   if(!box||!list||!sum)return;
   const p=cloud.customerPending,count=customerPendingCounts();
+  syncCustomerMasterReviewSelectionVersion(p);
   box.hidden=!p;
   const badge=$('rulesCustomerReviewTabCount');
   if(badge)badge.textContent=p?`검토 ${count.waiting.toLocaleString()}건`:'';
-  if(!p){list.innerHTML='';sum.textContent='';return}
+  if(!p){list.innerHTML='';sum.textContent='';window._customerMasterReviewVisibleRows=[];updateCustomerMasterReviewBulkControls([],false);return}
   const stale=p.meta.sourceVersion!==String(cloud.customerMasterMeta?.version||'');
   sum.textContent=`${p.meta.fileName||'새 거래처리스트'} · 전체 ${count.total}건 · 미검토 ${count.waiting}건 · 새 정보 적용 선택 ${count.apply}건 · 기존 정보 유지 ${count.keep}건${stale?' · ⚠ 기준정보가 다른 기기에서 변경됨':''}`;
   const f=$('rulesCustomerUpdateReviewFilter')?.value||'waiting',q=norm($('rulesCustomerUpdateReviewSearch')?.value).toLowerCase();
@@ -346,12 +390,49 @@ function renderPendingCustomerMasterReview(){
   if(q)rows=rows.filter(d=>[d.key,d.category,d.reasons,d.oldText,d.newText].some(v=>String(v||'').toLowerCase().includes(q)));
   const visible=rows.slice(0,250);
   window._customerMasterReviewVisibleRows=visible;
-  list.innerHTML=visible.length?`<table class="customerUpdateReviewTable"><thead><tr><th>장끼거래처명 / 변경항목</th><th>기존 저장 정보</th><th>업로드한 새 정보</th><th>선택</th></tr></thead><tbody>${visible.map((d,i)=>`<tr><td><b>${esc(d.key)}</b><small>${esc(d.category)} · ${esc(d.reasons)}</small></td><td>${esc(d.oldText)}</td><td>${esc(d.newText)}</td><td><div class="ruleAuditActions">${d.choice?`<span class="ruleReviewDecision">${d.choice==='apply'?'새 정보 적용 선택':'기존 정보 유지 선택'}</span><button class="btn light" type="button" onclick="decideCustomerMasterReviewByIndex(${i},'clear')" ${customerReviewSaving?'disabled':''}>선택 취소</button>`:`<button class="btn" type="button" onclick="decideCustomerMasterReviewByIndex(${i},'apply')" ${customerReviewSaving?'disabled':''}>새 정보 적용</button><button class="btn light" type="button" onclick="decideCustomerMasterReviewByIndex(${i},'keep')" ${customerReviewSaving?'disabled':''}>기존 정보 유지</button>`}</div></td></tr>`).join('')}</tbody></table>`:'<div class="jobEmpty">이 조건의 검토 항목이 없습니다.</div>';
-  if(rows.length>250)list.innerHTML+=`<p class="rulesHint">전체 ${rows.length}건 중 250건만 표시합니다. 검색하면 나머지도 확인할 수 있습니다.</p>`;
-  const apply=$('rulesCustomerUpdateReviewCommit');if(apply){apply.disabled=customerReviewSaving||count.apply===0||stale;apply.textContent=`선택한 새 정보 ${count.apply}건 적용`}
+  list.innerHTML=visible.length?`<table class="customerUpdateReviewTable"><thead><tr><th class="ruleAuditCheck"><input type="checkbox" id="rulesCustomerReviewSelectAllVisible" aria-label="현재 표시된 변경 거래처 전체선택" onchange="toggleCustomerMasterReviewVisibleAll(this.checked)"></th><th>장끼거래처명 / 변경항목</th><th>기존 저장 정보</th><th>업로드한 새 정보</th><th>검토 결과</th></tr></thead><tbody>${visible.map((d,i)=>`<tr><td class="ruleAuditCheck"><input type="checkbox" aria-label="${escAttr(d.key)} 선택" ${customerReviewSelectedKeys.has(d.key)?'checked':''} ${customerReviewSaving||stale?'disabled':''} onchange="toggleCustomerMasterReviewSelectionByIndex(${i},this.checked)"></td><td><b>${esc(d.key)}</b><small>${esc(d.category)} · ${esc(d.reasons)}</small></td><td>${esc(d.oldText)}</td><td>${esc(d.newText)}</td><td><div class="ruleAuditActions">${d.choice?`<span class="ruleReviewDecision">${d.choice==='apply'?'새 정보 적용 선택':'기존 정보 유지 선택'}</span><button class="btn light" type="button" onclick="decideCustomerMasterReviewByIndex(${i},'clear')" ${customerReviewSaving||stale?'disabled':''}>선택 취소</button>`:`<button class="btn" type="button" onclick="decideCustomerMasterReviewByIndex(${i},'apply')" ${customerReviewSaving||stale?'disabled':''}>새 정보 적용</button><button class="btn light" type="button" onclick="decideCustomerMasterReviewByIndex(${i},'keep')" ${customerReviewSaving||stale?'disabled':''}>기존 정보 유지</button>`}</div></td></tr>`).join('')}</tbody></table>`:'<div class="jobEmpty">이 조건의 검토 항목이 없습니다.</div>';
+  if(rows.length>250)list.innerHTML+=`<p class="rulesHint">전체 ${rows.length}건 중 250건만 표시합니다. 전체선택은 <b>현재 표시된 250건</b>에만 적용돼요. 나머지는 검색하거나 필터를 바꿔서 선택할 수 있어요.</p>`;
+  updateCustomerMasterReviewBulkControls(visible,stale);
+  const apply=$('rulesCustomerUpdateReviewCommit');if(apply){apply.disabled=customerReviewSaving||count.apply===0||stale;apply.textContent=`선택한 새 정보 ${count.apply}건 최종 반영`}
   const discard=$('rulesCustomerUpdateReviewDiscard');if(discard)discard.disabled=customerReviewSaving;
   const note=$('rulesCustomerUpdateReviewMessage');
-  if(note)note.textContent=stale?'기준정보가 다른 PC에서 갱신됐어. 최신 자료를 불러오거나 거래처리스트를 다시 업로드한 뒤 검토해 줘.':count.apply?'새 정보 적용을 선택해도 아직 운영 거래처리스트는 변경되지 않아. 아래 적용 버튼을 눌러야 반영돼.':'선택한 결과는 Firebase에 저장돼. 기존 규칙과 거래처리스트는 아직 그대로야.';
+  if(note)note.textContent=stale?'기준정보가 다른 PC에서 갱신됐어. 최신 자료를 불러오거나 거래처리스트를 다시 업로드한 뒤 검토해 줘.':count.apply?'위에서 여러 건을 한 번에 지정할 수 있어. 새 정보 적용을 선택해도 운영 거래처리스트는 변경되지 않아. 아래 최종 반영 버튼을 눌러야 적용돼.':'체크박스로 여러 건 선택한 뒤 일괄 지정할 수 있어. 지정 결과는 Firebase에 저장되고 기존 운영 규칙은 그대로야.';
+}
+async function bulkDecideCustomerMasterReview(decision){
+  const p=cloud.customerPending;
+  if(!p||customerReviewSaving||!['apply','keep','clear'].includes(decision))return;
+  if(p.meta.sourceVersion!==String(cloud.customerMasterMeta?.version||'')){
+    alert('거래처 기준정보가 변경됐어. 먼저 최신 거래처리스트를 확인해 줘.');return;
+  }
+  const valid=new Set(p.diffs.map(d=>d.key));
+  const keys=[...customerReviewSelectedKeys].filter(k=>valid.has(k));
+  if(!keys.length)return;
+  const name=decision==='apply'?'새 정보 적용으로 지정':decision==='keep'?'기존 정보 유지로 지정':'검토 선택 취소';
+  if(keys.length>=20&&!confirm(`체크한 ${keys.length}건을 모두 '${name}'할까요?\n실제 거래처 기준정보는 '최종 반영' 버튼 전까지 변경되지 않습니다.`))return;
+  customerReviewSaving=true;renderPendingCustomerMasterReview();
+  try{
+    const remotePending=await userCol('settings').doc('customerMasterPending').get();
+    if(String(remotePending.data()?.version||'')!==String(p.meta.version))throw new Error('검토 중인 거래처리스트가 다른 기기에서 변경됐어. 다시 불러와 줘.');
+    const remoteMaster=await userCol('settings').doc('customerMaster').get();
+    if(String(remoteMaster.data()?.version||'')!==String(p.meta.sourceVersion))throw new Error('거래처 기준정보가 다른 기기에서 바뀌었어. 새 목록을 확인해 줘.');
+    for(let i=0;i<keys.length;i+=300){
+      const chunk=keys.slice(i,i+300),batch=db.batch();
+      for(const key of chunk){
+        const ref=userCol('customerMasterReviewDecisions').doc(safeId(key));
+        if(decision==='clear')batch.delete(ref);
+        else batch.set(ref,{key,version:p.meta.version,decision,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
+      }
+      await batch.commit();
+      for(const key of chunk){if(decision==='clear')p.decisions.delete(key);else p.decisions.set(key,decision)}
+    }
+    resetCustomerMasterReviewSelection();
+    const message=$('rulesCustomerUpdateReviewMessage');
+    if(message)message.textContent=`✓ ${keys.length}건을 '${name}'했어. 실제 운영 기준정보는 아직 바뀌지 않았어.`;
+    $('statusBox').innerHTML=`<p class="ok">✓ 거래처 변경 검토 ${keys.length}건을 '${name}'했어. 실제 기준정보 적용은 최종 반영 버튼에서 진행해.</p>`;
+  }catch(e){
+    try{await loadCustomerPendingReview()}catch(loadErr){console.warn('일괄 검토 이후 서버 상태 재조회 실패',loadErr)}
+    showError(e);
+  }finally{customerReviewSaving=false;renderPendingCustomerMasterReview()}
 }
 function decideCustomerMasterReviewByIndex(index,decision){
   const row=window._customerMasterReviewVisibleRows?.[Number(index)];
@@ -370,13 +451,14 @@ async function decideCustomerMasterReview(key,decision){
       await ref.set({key:keyNorm,version:p.meta.version,decision,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:false});
       p.decisions.set(keyNorm,decision);
     }
+    customerReviewSelectedKeys.delete(keyNorm);
   }catch(e){showError(e)}finally{customerReviewSaving=false;renderPendingCustomerMasterReview()}
 }
 function buildReviewedCustomerMaster(oldEntries,newEntries,diffs,decisions){
   const allChanged=new Set(diffs.map(d=>norm(d.key)));
   const approved=new Set(diffs.filter(d=>decisions.get(d.key)==='apply').map(d=>norm(d.key)));
   // 직접 장끼명 기준으로 승인한 행만 교체한다. 검토 중이거나 '기존 유지' 행은 구 데이터를 유지한다.
-  const retained=(oldEntries||[]).filter(c=>!approved.has(customerReviewKey(c)));
+  const retained=(oldEntries||[]).filter(c=>allChanged.has(customerReviewKey(c))&&!approved.has(customerReviewKey(c)));
   const additions=(newEntries||[]).filter(c=>!allChanged.has(customerReviewKey(c))||approved.has(customerReviewKey(c)));
   return [...retained,...additions];
 }
@@ -419,8 +501,13 @@ async function discardCustomerMasterReview(){
   catch(e){showError(e)}finally{customerReviewSaving=false;renderPendingCustomerMasterReview()}
 }
 function setupCustomerMasterReview(){
-  $('rulesCustomerUpdateReviewSearch')?.addEventListener('input',renderPendingCustomerMasterReview);
-  $('rulesCustomerUpdateReviewFilter')?.addEventListener('change',renderPendingCustomerMasterReview);
+  $('rulesCustomerUpdateReviewSearch')?.addEventListener('input',()=>{resetCustomerMasterReviewSelection();renderPendingCustomerMasterReview()});
+  $('rulesCustomerUpdateReviewFilter')?.addEventListener('change',()=>{resetCustomerMasterReviewSelection();renderPendingCustomerMasterReview()});
+  $('rulesCustomerReviewSelectVisible')?.addEventListener('click',selectCustomerMasterReviewVisible);
+  $('rulesCustomerReviewClearSelection')?.addEventListener('click',()=>{resetCustomerMasterReviewSelection();renderPendingCustomerMasterReview()});
+  $('rulesCustomerReviewBulkApply')?.addEventListener('click',()=>bulkDecideCustomerMasterReview('apply'));
+  $('rulesCustomerReviewBulkKeep')?.addEventListener('click',()=>bulkDecideCustomerMasterReview('keep'));
+  $('rulesCustomerReviewBulkClear')?.addEventListener('click',()=>bulkDecideCustomerMasterReview('clear'));
   $('rulesCustomerUpdateReviewCommit')?.addEventListener('click',applyReviewedCustomerMaster);
   $('rulesCustomerUpdateReviewDiscard')?.addEventListener('click',discardCustomerMasterReview);
 }
