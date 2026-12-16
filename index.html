@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>아도라블 매출 자동화 v4.96</title>
+<title>아도라블 매출 자동화 v4.98</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="js/vendor/jszip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
@@ -47,8 +47,8 @@
     </div>
     <div class="headRight">
       <details class="versionDisclosure" id="appVersionDisclosure">
-        <summary class="versionSummary" title="버전 변경사항 펼치기"><span id="appVersionLabel">v4.96</span><span class="versionCaret" aria-hidden="true">▾</span></summary>
-        <div class="versionChanges">거래처 변경 검토 완료기록 영구 저장 · 동일 변경 재등장 방지</div>
+        <summary class="versionSummary" title="버전 변경사항 펼치기"><span id="appVersionLabel">v4.98</span><span class="versionCaret" aria-hidden="true">▾</span></summary>
+        <div class="versionChanges">신규 거래처 수동매칭 허용 · 그룹 미지정 신규규칙 보존</div>
       </details>
       <div id="autosaveStatus" class="autosaveStatus">최근 자동저장 확인 중…</div>
       <div id="firebaseSyncStatus" class="firebaseSyncStatus">Firebase 연결 대기</div>
@@ -191,7 +191,7 @@
 
     <details class="rulesBox" id="rulesCustomerBox" open>
       <summary>거래처 매칭 규칙</summary>
-      <div class="rulesHint"><b>거래처계층그룹명이 설정된 거래처만</b> 규칙으로 저장·표시합니다. 판매입력 엑셀의 <b>장끼 거래처명</b>을 기준으로 최신 적용일에 맞는 거래처코드를 표시합니다. 변경 전 코드는 이력에서 볼 수 있습니다. 삭제한 규칙은 기본 목록에서 숨기고 재등장하지 않습니다.</div>
+      <div class="rulesHint"><b>기준정보 자동규칙은 계층그룹명이 설정된 거래처만 표시합니다.</b> 매출변환 중 신규 거래처를 직접 매칭한 경우에는 그룹명 설정 전에도 연결을 저장·유지합니다. 판매입력 엑셀의 <b>장끼 거래처명</b>을 기준으로 최신 적용일에 맞는 거래처코드를 표시합니다. 변경 전 코드는 이력에서 볼 수 있습니다. 삭제한 규칙은 기본 목록에서 숨기고 재등장하지 않습니다.</div>
       <div class="rulesEditRow">
         <input id="rulesCustomerAlias" class="grow" placeholder="장끼거래처명 (판매입력 엑셀 기준)">
         <input id="rulesCustomerTarget" class="grow" list="customerChoices" placeholder="연결할 거래처코드 또는 거래처명">

@@ -99,6 +99,31 @@ function resolveCustomerAtDate(maps,name,date){
   if(alias?.disabled)return {ok:false,type:'blocked',via:'customerDisabled'};
   const candidates=customerEffectiveCandidates(key,alias),choice=customerChooseByAppliedDate(candidates.rows,asOf);
   const history=customerEffectiveHistory(alias,asOf);
+  // v4.98: '앞으로 이 거래처로 매칭'은 이용자가 코드까지 확인하고 지정한 규칙.
+  // 자동 장끼명 매칭에서 다른 코드가 잡히더라도 입력한 코드가 해당 일자에
+  // 사용 가능한 경우 그 선택을 존중한다. 단, 적용일이 아직 시작되지 않은
+  // 코드를 과거 거래일로 소급 적용하지 않으며 종료일이 명시된 과거 코드는 보존한다.
+  if(alias?.explicitUserMatch===true && norm(alias.manualCode)){
+    const code=norm(alias.manualCode);
+    const selectedRows=candidates.rows.filter(c=>norm(c.code)===code);
+    const chosen=customerChooseByAppliedDate(selectedRows,asOf);
+    if(chosen.ok){
+      const oldBoundedPeriod=choice.ok&&norm(choice.value)!==code&&
+        choice.period?.known&&!!choice.period?.end&&
+        (!chosen.period?.known || !chosen.period?.start || chosen.period.start>asOf);
+      if(!oldBoundedPeriod){
+        // 변경 전 거래에 해당하는 기존 역사 코드도 보존한다.
+        if(history?.ok&&history.value!==code)return history;
+        return {...chosen,via:'explicitUserMatch',warning:norm(chosen.customer?.jangkiName)&&norm(chosen.customer.jangkiName)!==key?'이카운트 장끼명 불일치(사용자 직접 지정)':''};
+      }
+    }
+    // 목록에 아직 반영되지 않은 신규 코드도 사용자가 숫자 코드로
+    // 직접 확정했다면, 자동 유사명 연결 대신 해당 코드를 적용한다.
+    if(!selectedRows.length&&alias.allowMissingCode===true){
+      if(history?.ok)return history;
+      return {ok:true,value:code,via:'explicitManualCode'};
+    }
+  }
   // 이카운트 거래처명만 같고 장끼명은 다른 경우 자동으로 엉뚱한 코드를 선택하지 않는다.
   const nameMismatch=choice.ok&&norm(choice.customer.jangkiName)&&norm(choice.customer.jangkiName)!==key;
   if(history?.ok&&(!choice.ok||history.value!==choice.value)){

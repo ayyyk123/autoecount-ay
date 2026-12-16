@@ -77,7 +77,10 @@ function requireCustomerRuleGroup(alias,target){
 }
 async function pruneUngroupedCustomerAliases(){
   if(!user||!hasCustomerRuleGroupMaster())return 0;
-  const targets=[...cloud.customerAliases].filter(([key,r])=>!customerGroupMatches(key));
+  // 신규 거래처는 아직 그룹명이 없는 경우가 많다. 사람이 직접 지정한 매칭은
+  // 자동 생성 규칙과 달리 지우면 다음 로그인 때 매출변환이 다시 막힌다.
+  // v4.98 이후 직접 지정한 매칭은 수동확정 표식으로 보관한다.
+  const targets=[...cloud.customerAliases].filter(([key,r])=>!customerGroupMatches(key)&&r?.explicitUserMatch!==true);
   if(!targets.length)return 0;
   const ids=targets.map(([key])=>key);
   // Firebase에 저장된 사용자규칙과 자동연결 제외 기록을 같은 기준으로 정리한다.
@@ -112,7 +115,9 @@ function customerRuleRows(){
     const key=norm(c.jangkiName)||norm(c.name);
     if(key)keys.add(key);
   }
-  for(const key of cloud.customerAliases?.keys?.()||[])if(customerGroupMatches(key))keys.add(key);
+  for(const [key,saved] of cloud.customerAliases||new Map()){
+    if(customerGroupMatches(key)||saved?.explicitUserMatch===true)keys.add(key);
+  }
   for(const key of recentSalesJangkiNames||new Set())if(customerGroupMatches(key))keys.add(key);
   const rows=[];
   for(const key of keys){
@@ -120,7 +125,8 @@ function customerRuleRows(){
     if(custom?.disabled){rows.push({key,source:'blocked',code:'',name:'',jangki:'',note:'삭제된 연결 · 재등장 방지 (제외 필터에서 복원 가능)'});continue}
     const preview=customerEffectiveRulePreview(key),resolved=preview.result,target=preview.target;
     const history=preview.periods.filter(x=>x.applied).length+(custom?.history?.length||0);
-    let note=custom?'사용자 저장 규칙 · 최신 적용일 연동':'거래처리스트의 장끼명 기준 자동연결';
+    const manualWithoutGroup=custom?.explicitUserMatch===true&&!customerGroupMatches(key);
+    let note=manualWithoutGroup?'신규 거래처 직접 매칭 · 그룹명 미설정(기존 연결 유지)':custom?'사용자 저장 규칙 · 최신 적용일 연동':'거래처리스트의 장끼명 기준 자동연결';
     if(resolved?.type==='ambiguous')note='⚠ 같은 날짜에 여러 거래처코드 적용 · 연결 확인 필요';
     else if(resolved?.type==='jangkiMismatch')note='⚠ 이카운트 장끼명 불일치 · 연결 확인 필요';
     else if(!resolved?.ok)note='⚠ 해당 날짜에 적용 가능한 거래처코드 없음';
@@ -514,7 +520,9 @@ async function saveCustomerRuleFromManager(){try{
     data={alias,targetName:'',targetJangkiName:'',manualCode:q,allowMissingCode:true,manualCodeExplicit:true,disabled:false,source:'rulesManagerManualCode',updatedAt:firebase.firestore.FieldValue.serverTimestamp()};
     msg=`✓ <b>${esc(alias)}</b> → 수기 거래처코드 <b>${esc(q)}</b> 저장완료 · 최신 거래처리스트에 없어도 사용`;
   }
-  requireCustomerRuleGroup(alias,data.manualCode);
+  // '추가/수정 저장'은 사용자가 코드를 직접 확정하는 기능이다.
+  // 거래처리스트에 아직 등록/그룹 지정되지 않은 신규 거래처도 허용한다.
+  data.explicitUserMatch=true;
   const existing=cloud.customerAliases?.get(alias);
   if(existing?.history) data.history=[...existing.history];
   const choice=await validateNewJangkiAlias(alias,data.manualCode);

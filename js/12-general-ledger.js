@@ -81,7 +81,7 @@ function generalCustomerIdentity(value,explicitCode='',codeSource=''){
   }else{
     // 입력값 자체가 거래처코드인 경우도 코드로 확정한다.
     if(raw){
-      const direct=(cloud.runtimeCustomers||[]).find(x=>norm(x.code)===raw);
+      const direct=(customerEffectiveIndex().byCode.get(raw)||[])[0];
       if(direct){code=norm(direct.code);matchedBy='directCode'}
     }
     // 과거 버전에서 이름으로 추정해 저장한 custCode는 그대로 신뢰하지 않고
@@ -93,7 +93,7 @@ function generalCustomerIdentity(value,explicitCode='',codeSource=''){
     // 이름으로 재확정할 수 없는 과거 데이터만 기존 코드를 최후 보조값으로 사용한다.
     if(!code&&givenCode){code=givenCode;matchedBy='legacyStoredCode'}
   }
-  const master=code?(cloud.runtimeCustomers||[]).find(x=>norm(x.code)===code):null;
+  const master=code?(customerEffectiveIndex().byCode.get(code)||[])[0]:null;
   const cust=norm(master?.name||raw);
   const outSource=matchedBy==='sourceCode'?src:matchedBy==='directCode'?'direct-code':matchedBy==='resolvedCode'?'resolved':givenCode?'legacy-stored':'';
   return {code,cust,matchedBy,codeSource:outSource};

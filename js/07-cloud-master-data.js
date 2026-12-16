@@ -6,7 +6,7 @@ async function loadCustomerMasterFromFirebase(){
   const meta=metaSnap.data()||{};
   const version=String(meta.version||'');
   if(!version)return {meta,entries:[]};
-  const snap=await userCol('customerMasterChunks').get();
+  const snap=await userCol('customerMasterChunks').where('version','==',version).get();
   const docs=snap.docs.map(d=>({id:d.id,...d.data()}))
     .filter(d=>String(d.version||'')===version)
     .sort((a,b)=>Number(a.index||0)-Number(b.index||0));
@@ -118,8 +118,8 @@ async function loadCustomerPendingReview(){
   if(!ms.exists||!ms.data()?.version){cloud.customerPending=null;return}
   const meta=ms.data(),version=String(meta.version||'');
   const [chunks,ds]=await Promise.all([
-    userCol('customerMasterPendingChunks').get(),
-    userCol('customerMasterReviewDecisions').get()
+    userCol('customerMasterPendingChunks').where('version','==',version).get(),
+    userCol('customerMasterReviewDecisions').where('version','==',version).get()
   ]);
   const entries=[];
   for(const d of chunks.docs.map(d=>d.data()).filter(d=>String(d.version||'')===version).sort((a,b)=>a.index-b.index)){

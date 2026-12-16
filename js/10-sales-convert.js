@@ -376,17 +376,23 @@ async function saveCustomerAlias(i,alias){
     const val=norm($('customermatch_'+i).value);
     if(!val)throw new Error('매칭할 거래처코드를 입력해 주세요.');
 
-    const candidates=(cloud.runtimeCustomers||[]).filter(c=>
-      norm(c.code)===val || norm(c.name)===val || norm(c.jangkiName)===val
+    // 숫자 코드를 입력했다면 거래처명/장끼명이 우연히 같은 다른 고객보다
+    // 정확한 코드일치를 우선한다. 같은 코드가 이력상 여러 행 있어도
+    // 이것만으로 중복 오류를 내지 않는다.
+    const customers=cloud.runtimeCustomers||[];
+    const exactCode=customers.filter(c=>norm(c.code)===val);
+    const candidates=exactCode.length?exactCode:customers.filter(c=>
+      norm(c.name)===val || norm(c.jangkiName)===val
     );
-
-    let data, message;
-    if(candidates.length>1){
+    const candidateCodes=[...new Set(candidates.map(c=>norm(c.code)))];
+    if(candidateCodes.length>1){
       throw new Error('여러 거래처가 검색됩니다. 거래처코드를 정확히 입력해 주세요.');
     }
 
-    if(candidates.length===1){
-      const target=candidates[0];
+    let data, message;
+    if(candidates.length){
+      // 같은 코드를 공유하는 이력 행이면 최신/실제 정보를 우선 표시한다.
+      const target=candidates.find(c=>!customerAppliedPeriod(c.applied||'').end)||candidates[0];
       data={
         alias:norm(alias),
         targetName:target.name,
@@ -394,6 +400,8 @@ async function saveCustomerAlias(i,alias){
         manualCode:target.code||'',
         allowMissingCode:false,
         manualCodeExplicit:false,
+        disabled:false,
+        source:'salesManualMatch',
         updatedAt:firebase.firestore.FieldValue.serverTimestamp()
       };
       message=`<b>${esc(alias)}</b> → <b>${esc(target.name)}</b> 거래처 매칭을 저장했습니다. 다음 변환에서도 최신 거래처리스트의 현재 코드를 우선 확인합니다.`;
@@ -410,13 +418,16 @@ async function saveCustomerAlias(i,alias){
         manualCode:val,
         allowMissingCode:true,
         manualCodeExplicit:true,
+        disabled:false,
         source:'explicitManualCode',
         updatedAt:firebase.firestore.FieldValue.serverTimestamp()
       };
       message=`<b>${esc(alias)}</b> → 거래처코드 <b>${esc(val)}</b>로 수기매칭했습니다. 이 코드는 최신 거래처리스트에 없어도 사용자가 직접 지정한 코드로 계속 변환됩니다.`;
     }
 
-    requireCustomerRuleGroup(alias,data.manualCode);
+    // 매출 중 신규 거래처를 사용자가 직접 매칭한 경우 그룹 미설정을 이유로 막지 않는다.
+    // 향후 거래처리스트 업데이트/로그인에서 자동 정리 대상이 되지 않도록 표식을 남긴다.
+    data.explicitUserMatch=true;
     const choice=await validateNewJangkiAlias(alias,data.manualCode);
     if(!choice.save){$('statusBox').innerHTML=`<p class="warn">${esc(choice.message)}</p>`;return;}
     data.sharedCodeApproved=choice.sharedCodeApproved;
@@ -424,7 +435,19 @@ async function saveCustomerAlias(i,alias){
     await userCol('customerAliases').doc(safeId(alias)).set(data,{merge:true});
     cloud.customerAliases.set(norm(alias),{...prior,...data,updatedAt:null});renderCustomerRulesAfterSave();
     await processAll(state.parsed?.ticketOverrides||{});
-    $('statusBox').innerHTML=`<p class="ok">✓ ${message}</p>`;
+    // '저장완료'만 띄우고 실제 판매내역에서 미매칭으로 남는 것을 막는다.
+    // 날짜가 지정된 코드라면 적용일 이전 매출은 이력 규칙이 우선할 수 있다.
+    const relevant=(state.parsed?.tickets instanceof Map?[...state.parsed.tickets.values()]:[])
+      .filter(t=>norm(t.cust)===norm(alias));
+    const unmatched=relevant.filter(t=>{
+      const applied=resolveCustomer(cloud.customerMaps,alias,t.date);
+      return !applied.ok||norm(applied.value)!==norm(data.manualCode);
+    });
+    if(unmatched.length){
+      $('statusBox').innerHTML=`<p class="warn">⚠ <b>${esc(alias)}</b>의 코드는 저장됐지만, ${unmatched.length}건은 거래일자별 적용코드가 입력한 코드와 달라. 거래처리스트의 적용일/과거 연결이력을 확인해 줘.</p>`;
+    }else{
+      $('statusBox').innerHTML=`<p class="ok">✓ ${message}</p>`;
+    }
   }catch(e){alert(e.message||e)}
 }
 
@@ -445,11 +468,14 @@ async function saveCustomerDuplicateAlias(groupIndex){
       manualCode:target.code||val,
       allowMissingCode:false,
       manualCodeExplicit:false,
+      disabled:false,
+      source:'salesManualMatch',
       selectedFromAmbiguous:true,
+      explicitUserMatch:true,
       updatedAt:firebase.firestore.FieldValue.serverTimestamp()
     };
 
-    requireCustomerRuleGroup(g.alias,data.manualCode);
+    data.explicitUserMatch=true;
     const choice=await validateNewJangkiAlias(g.alias,data.manualCode);
     if(!choice.save){$('statusBox').innerHTML=`<p class="warn">${esc(choice.message)}</p>`;return;}
     data.sharedCodeApproved=choice.sharedCodeApproved;

@@ -68,60 +68,96 @@ applyWorkTab=function(tab,save=true){
 // 기존에는 로그인 시 세금계산서/미수/작업기록까지 전부 순차로 읽었다.
 // v4.53은 공통 기준정보 + 기본 매출화면 자료만 먼저 준비하고,
 // AR/세금계산서/작업기록은 탭을 실제로 열 때 한 번만 읽는다.
+// v4.97: 매출변환에 필요한 거래처/품목/규칙/일반 원장 준비만 완료 대기.
+// 과거 작업 이전, 과거 작업목록 및 월별 마감 이력은 완료 표시 이후 비차단 로딩.
+// 저장 자료는 지우거나 변경하지 않고, 부가기능의 Firebase 작업 순서만 조정한다.
 loadCloudData=async function(){
   cloud.ready=false;
   v453ResetTabLoadState();
   updateAuthUI();
-  setFirebaseSyncStatus('Firebase 기준정보 불러오는 중…','loading');
-  $('statusBox').innerHTML='<p>Firebase 기준정보를 불러오는 중입니다...</p>';
+  const activeUid=user?.uid;
+  let stage='거래처·품목 기준정보';
+  const loadingStage=(message)=>{
+    stage=message;
+    if(!cloud.ready)setFirebaseSyncStatus(`Firebase ${message} 불러오는 중…`,'loading');
+  };
+  loadingStage(stage);
+  $('statusBox').innerHTML='<p>매출변환에 필요한 기준정보를 불러오는 중입니다...</p>';
+  // 연결이 매우 늦어질 때 어떤 단계에서 지연되는지 알 수 있게 한다.
+  // 일정 시간이 지나도 자료를 건너뛰거나 빈 자료로 시작하지 않는다.
+  const slowNotice=setTimeout(()=>{
+    if(user?.uid===activeUid&&!cloud.ready){
+      setFirebaseSyncStatus(`${stage} 응답 지연 · 연결 상태를 확인해 주세요`,'loading');
+    }
+  },15000);
+  try{
+    const [is,as,cas,vs,cm,cad]=await Promise.all([
+      userCol('items').get(),
+      userCol('itemAliases').get(),
+      userCol('customerAliases').get(),
+      userCol('vatRules').get(),
+      loadCustomerMasterFromFirebase(),
+      userCol('customerAuditDecisions').get().catch(e=>{console.warn('유사명 확정 기록 조회 실패',e);return {docs:[]}})
+    ]);
 
-  const [is,as,cas,vs,cm,cad]=await Promise.all([
-    userCol('items').get(),
-    userCol('itemAliases').get(),
-    userCol('customerAliases').get(),
-    userCol('vatRules').get(),
-    loadCustomerMasterFromFirebase(),
-    userCol('customerAuditDecisions').get().catch(e=>{console.warn('유사명 확정 기록 조회 실패',e);return {docs:[]}})
-  ]);
+    if(user?.uid!==activeUid)return;
+    cloud.customers=cm.entries||[];
+    cloud.customerMasterMeta=cm.meta||null;
+    cloud.items=is.docs.map(d=>d.data());
+    cloud.aliases=new Map(as.docs.map(d=>[norm(d.data().alias),d.data()]));
+    renderItemRuleManager();
+    cloud.customerAliases=new Map(cas.docs.map(d=>[norm(d.data().alias),d.data()]));
+    cloud.customerAuditDecisions=new Map(cad.docs.map(d=>[d.id,d.data()]));
+    cloud.vatRules=new Map(vs.docs.map(d=>[norm(d.data().customer),d.data().mode]));
+    rebuildCloudMaps();
 
-  cloud.customers=cm.entries||[];
-  cloud.customerMasterMeta=cm.meta||null;
-  cloud.items=is.docs.map(d=>d.data());
-  cloud.aliases=new Map(as.docs.map(d=>[norm(d.data().alias),d.data()]));
-  renderItemRuleManager();
-  cloud.customerAliases=new Map(cas.docs.map(d=>[norm(d.data().alias),d.data()]));
-  cloud.customerAuditDecisions=new Map(cad.docs.map(d=>[d.id,d.data()]));
-  cloud.vatRules=new Map(vs.docs.map(d=>[norm(d.data().customer),d.data().mode]));
-  rebuildCloudMaps();
-  try{await loadCustomerPendingReview()}catch(e){console.error("거래처 변경 검토 대기자료 불러오기 실패",e);cloud.customerPending=null;showCustomerNotice("거래처 검토자료 불러오기 실패",[e.message||String(e)])}
-  // 기존에 저장된 규칙 중 그룹명을 설정하지 않은 거래처는 서버에서도 정리한다.
-  try{await pruneUngroupedCustomerAliases()}catch(e){console.error('그룹 미설정 거래처규칙 정리 실패',e);showCustomerNotice('거래처규칙 정리 확인', ['그룹 미설정 규칙의 서버 삭제가 완료되지 않았습니다. 다시 로그인하거나 거래처리스트 업데이트를 실행해 주세요.'])}
-  renderRulesDashboard();
-  updateMasterStats();
-  updateAuthUI();
+    loadingStage('거래처 변경 검토 내역');
+    try{await loadCustomerPendingReview()}catch(e){
+      console.error('거래처 변경 검토 대기자료 불러오기 실패',e);
+      cloud.customerPending=null;
+      showCustomerNotice('거래처 검토자료 불러오기 실패',[e.message||String(e)]);
+    }
+    loadingStage('기존 거래처 규칙');
+    try{await pruneUngroupedCustomerAliases()}catch(e){
+      console.error('그룹 미설정 거래처규칙 정리 실패',e);
+      showCustomerNotice('거래처규칙 정리 확인',['그룹 미설정 규칙의 서버 삭제가 완료되지 않았습니다. 다시 로그인하거나 거래처리스트 업데이트를 실행해 주세요.']);
+    }
+    // 유사명 전체 대조는 규칙관리 탭에 들어올 때 진행해 첫 화면을 막지 않는다.
+    updateMasterStats();
+    updateAuthUI();
 
-  await loadRemoteMenuPrefs();
+    loadingStage('현금영수증 원장 및 메뉴 설정');
+    await Promise.all([loadGeneralLedgerData(),loadRemoteMenuPrefs()]);
+    if(user?.uid!==activeUid)return;
 
-  // 기본 매출 화면에서 바로 쓰는 자료는 서로 독립적이므로 병렬 로딩
-  await Promise.all([
-    (async()=>{await migrateLocalJobsToFirebase();await refreshJobCache()})(),
-    loadGeneralLedgerData(),
-    loadCashCloseHistory(),
-    loadMonthlySalesCompareHistory()
-  ]);
-  v453TabLoadState.sales=true;
+    cloud.ready=true;
+    v453TabLoadState.sales=true;
+    updateAuthUI();
+    $('statusBox').innerHTML=`<p class="ok">✓ 매출변환 기준정보 준비 완료: 거래처 ${cloud.customers.length.toLocaleString()}개 · 품목 ${cloud.items.length.toLocaleString()}개 · 수동매칭 ${cloud.aliases.size.toLocaleString()}개</p>`;
+    const now=new Date();
+    setFirebaseSyncStatus(`✓ 매출변환 준비 완료 ${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')} · 기타 이력은 별도로 불러오는 중`,'ok');
 
-  cloud.ready=true;
-  updateAuthUI();
-  $('statusBox').innerHTML=`<p class="ok">✓ Firebase 기준정보 동기화 완료: 거래처 ${cloud.customers.length.toLocaleString()}개 · 품목 ${cloud.items.length.toLocaleString()}개 · 수동매칭 ${cloud.aliases.size.toLocaleString()}개</p>`;
-  const now=new Date();
-  setFirebaseSyncStatus(`✓ 기본 데이터 준비 완료 ${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')} · 탭별 자료는 열 때 불러옴`,'ok');
-
-  // 현재 열려 있는 탭의 추가 데이터는 화면 준비를 막지 않고 뒤에서 불러온다.
-  if(activeWorkTab!=='sales'){
-    ensureWorkTabDataV453(activeWorkTab).catch(e=>console.warn('현재 탭 지연로딩 실패',e));
+    // 변환 준비 완료 후, 독립적인 과거 자료를 병렬로 가져온다.
+    // 하나의 과거 자료가 느리거나 실패해도 기준정보/매출변환 버튼을 다시 잠그지 않는다.
+    const extraJobs=[
+      (async()=>{await refreshJobCache();await migrateLocalJobsToFirebase();})(),
+      loadCashCloseHistory(),
+      loadMonthlySalesCompareHistory()
+    ];
+    Promise.allSettled(extraJobs).then(results=>{
+      if(user?.uid!==activeUid)return;
+      results.forEach((r,i)=>{if(r.status==='rejected')console.warn(['작업목록','현금마감','월매출비교'][i]+' 추가자료 불러오기 실패',r.reason)});
+      const failed=results.filter(r=>r.status==='rejected').length;
+      if(failed)setFirebaseSyncStatus(`✓ 매출변환 준비 완료 · 추가 자료 ${failed}종 불러오기 실패(해당 메뉴에서 다시 확인)`,'ok');
+      else setFirebaseSyncStatus('✓ 매출변환 및 기타 이력 불러오기 완료','ok');
+    });
+    if(activeWorkTab!=='sales'){
+      ensureWorkTabDataV453(activeWorkTab).catch(e=>console.warn('현재 탭 지연로딩 실패',e));
+    }
+    loadLatestDataSaveStatus().catch(e=>console.warn('수동저장 상태 불러오기 실패',e));
+  }finally{
+    clearTimeout(slowNotice);
   }
-  loadLatestDataSaveStatus().catch(e=>console.warn('수동저장 상태 불러오기 실패',e));
 };
 
 
