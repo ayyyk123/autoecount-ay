@@ -794,6 +794,19 @@ async function processAll(ticketOverrides={}){try{
   const jwbs=await Promise.all(jangki.map(readWb)),classified=jangki.map((f,i)=>classifyFile(f,jwbs[i])),details=classified.filter(x=>x.kind==='detail'),sets=classified.filter(x=>x.kind==='settlement'),unclassified=classified.filter(x=>x.kind==='unknown'||!x.loc).map(x=>x.file.name),issues=[];
   if(!details.length)issues.push({type:'파일',value:'판매내역',detail:'판매내역(생성) 파일을 찾지 못함'});if(!sets.length)issues.push({type:'파일',value:'일별정산',detail:'일별정산 파일을 찾지 못함'});
   const runtimeCustomer=await buildRuntimeCustomerMaps(),settlementAnalysis=analyzeSettlements(sets,issues),mc=buildMemoAndCash(sets,runtimeCustomer.maps,issues),gd=groupDetails(details),tickets=gd.tickets;
+  // 변환 대상 판매장끼명이 이카운트에만 같은 이름으로 있고 장끼명은 다르면 경고한다.
+  const customerNameWarnings=[];
+  for(const t of tickets.values()){
+    const r=resolveCustomer(runtimeCustomer.maps,t.cust,t.date);
+    if(r.type==='jangkiMismatch'||r.warning)customerNameWarnings.push(`${t.date} · ${t.cust} → ${r.customer?.name||''} (${r.ok?r.value:(r.values||[]).join(', ')}) / 이카운트 장끼명: ${r.customer?.jangkiName||'-'} · ${r.detail||r.warning||'이름 확인 필요'}`);
+  }
+  const uniqueCustomerWarnings=[...new Set(customerNameWarnings)];
+  const mismatchKey=JSON.stringify({file:runtimeCustomer.fileName,warnings:uniqueCustomerWarnings.sort()});
+  if(uniqueCustomerWarnings.length&&window.__lastCustomerMismatchNoticeKey!==mismatchKey){
+    window.__lastCustomerMismatchNoticeKey=mismatchKey;
+    showCustomerNotice('판매 장끼명 ↔ 이카운트 장끼명 불일치',uniqueCustomerWarnings);
+  }
+  recentSalesJangkiNames=new Set([...tickets.values()].map(t=>norm(t.cust)).filter(Boolean));
   const sampleTickets=gd.sampleTickets||[];
   const samplePending=sampleTickets.filter(t=>!['include','exclude'].includes(currentSampleConfirmations[t.key]?.decision));
   const sampleIncluded=sampleTickets.filter(t=>currentSampleConfirmations[t.key]?.decision==='include');

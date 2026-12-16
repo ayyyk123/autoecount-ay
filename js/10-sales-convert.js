@@ -19,13 +19,13 @@ function downloadReceiptAuditList(){
   }catch(e){showError(e)}
 }
 window.downloadReceiptAuditList=downloadReceiptAuditList;
-function buildMemoAndCash(settlements,customerMaps,issues){const memo=new Map(),cashTmp=[]; for(const f of settlements){const date=dateFromFilename(f.file.name); if(!date){issues.push({type:'파일 날짜',value:f.file.name,detail:'파일명에서 MMDD 날짜를 읽지 못함'});continue} if(!f.loc){issues.push({type:'매장/창고 구분',value:f.file.name,detail:'파일명에 매장/창고가 없고 자동판별 실패'});continue} const objs=objectsFromRows(f.a,f.header); for(const o of objs){const cust=norm(o['판매처']),no=o['No.']; if(!cust||no==null)continue; const k=keyTicket(f.loc,date,no,cust),note=normalizeMemo(o['장기비고']||''); if(note)memo.set(k,appendMemoText(memo.get(k)||'',note)); else if(!memo.has(k))memo.set(k,''); const amt=num(o['현금액']); if(amt!==0){const cm=resolveCustomer(customerMaps,cust); if(!cm.ok)issues.push({
+function buildMemoAndCash(settlements,customerMaps,issues){const memo=new Map(),cashTmp=[]; for(const f of settlements){const date=dateFromFilename(f.file.name); if(!date){issues.push({type:'파일 날짜',value:f.file.name,detail:'파일명에서 MMDD 날짜를 읽지 못함'});continue} if(!f.loc){issues.push({type:'매장/창고 구분',value:f.file.name,detail:'파일명에 매장/창고가 없고 자동판별 실패'});continue} const objs=objectsFromRows(f.a,f.header); for(const o of objs){const cust=norm(o['판매처']),no=o['No.']; if(!cust||no==null)continue; const k=keyTicket(f.loc,date,no,cust),note=normalizeMemo(o['장기비고']||''); if(note)memo.set(k,appendMemoText(memo.get(k)||'',note)); else if(!memo.has(k))memo.set(k,''); const amt=num(o['현금액']); if(amt!==0){const cm=resolveCustomer(customerMaps,cust,date); if(!cm.ok)issues.push({
   type:'현금 거래처 '+(cm.type==='ambiguous'?'중복':'미매칭'),
   value:cust,
   source:f.loc==='store'?'매장 정산':'창고 정산',
   sourceFile:f.file.name,
   candidateCodes:cm.values?[...cm.values]:[],
-  detail:(cm.staleCode?`저장된 수동매칭 코드 ${cm.staleCode}은 최신 거래처리스트에 없음 · `:(cm.values?cm.values.join(', ')+' · ':''))+date+' No.'+no
+  detail:(cm.detail?cm.detail+' · ':'')+(cm.staleCode?`저장된 수동매칭 코드 ${cm.staleCode}은 최신 거래처리스트에 없음 · `:(cm.values?cm.values.join(', ')+' · ':''))+date+' No.'+no
 }); cashTmp.push({date,loc:f.loc,no:Number(no)||0,row:[date,null,'1019','1089',cm.ok?cm.value:'[미매칭] '+cust,null,amt,null,null]});}}} cashTmp.sort((a,b)=>a.date.localeCompare(b.date)||((a.loc==='store'?0:1)-(b.loc==='store'?0:1))||a.no-b.no); return {memo,cash:cashTmp.map(x=>x.row)};}
 function groupDetails(details){const tickets=new Map(),sampleKeys=new Set(); let sampleDetectedRows=0; for(const f of details){if(!f.loc)continue; const objs=objectsFromRows(f.a,f.header); for(const o of objs){const date=ymd(o['일자']); const cust=norm(o['받는곳']); const no=o['No.']; if(!date||!cust||no==null)continue; const k=keyTicket(f.loc,date,no,cust); const sampleCustomer=isSampleCustomer(cust); if(sampleCustomer){if(['판매','반품'].includes(norm(o['구분']))&&norm(o['상품명'])!=='부가세')sampleDetectedRows++;sampleKeys.add(k);} if(!tickets.has(k))tickets.set(k,{key:k,loc:f.loc,date,no,cust,rows:[],hasVat:false,sampleCustomer}); const t=tickets.get(k);if(sampleCustomer)t.sampleCustomer=true; const item=norm(o['상품명']); if(item==='부가세')t.hasVat=true; t.rows.push(o);}} return {tickets,sampleDetectedRows,sampleDetectedTickets:sampleKeys.size,sampleTickets:[...tickets.values()].filter(t=>t.sampleCustomer)};}
 
@@ -88,13 +88,14 @@ function buildSales(tickets,memo,customerMaps,itemMap,ticketOverrides,issues){
       }
     }
 
-    const cm=resolveCustomer(customerMaps,t.cust);
+    const cm=resolveCustomer(customerMaps,t.cust,t.date);
+    if(cm.warning)issues.push({type:'판매 거래처 장끼명 불일치 경고',value:t.cust,source:t.loc==='store'?'매장 판매내역':'창고 판매내역',detail:`${t.date} No.${t.no} · ${cm.value} (${cm.customer?.name||''}) · 이카운트 장끼명: ${cm.customer?.jangkiName||''} · 사용자 저장규칙으로 연결됨`});
     if(!cm.ok)issues.push({
       type:'판매 거래처 '+(cm.type==='ambiguous'?'중복':'미매칭'),
       value:t.cust,
       source:t.loc==='store'?'매장 판매내역':'창고 판매내역',
       candidateCodes:cm.values?[...cm.values]:[],
-      detail:(cm.staleCode?`저장된 수동매칭 코드 ${cm.staleCode}은 최신 거래처리스트에 없음 · `:(cm.values?cm.values.join(', ')+' · ':''))+t.date+' No.'+t.no
+      detail:(cm.detail?cm.detail+' · ':'')+(cm.staleCode?`저장된 수동매칭 코드 ${cm.staleCode}은 최신 거래처리스트에 없음 · `:(cm.values?cm.values.join(', ')+' · ':''))+t.date+' No.'+t.no
     });
 
     const ticketMemo=normalizeMemo(memo.get(t.key)||'');
@@ -181,7 +182,7 @@ function attachGeneralCodesFromSalesTickets(rows,tickets,customerMaps){
   const byTicket=new Map();
   for(const t of tickets||[]){
     const raw=norm(t.cust||'');if(!raw.startsWith('일반-'))continue;
-    const cm=resolveCustomer(customerMaps,raw);if(!cm?.ok)continue;
+    const cm=resolveCustomer(customerMaps,raw,t.date);if(!cm?.ok)continue;
     const code=norm(cm.value);if(!code)continue;
     byTicket.set(keyTicket(t.loc,t.date,t.no,raw),code);
   }
@@ -415,11 +416,13 @@ async function saveCustomerAlias(i,alias){
       message=`<b>${esc(alias)}</b> → 거래처코드 <b>${esc(val)}</b>로 수기매칭했습니다. 이 코드는 최신 거래처리스트에 없어도 사용자가 직접 지정한 코드로 계속 변환됩니다.`;
     }
 
+    requireCustomerRuleGroup(alias,data.manualCode);
     const choice=await validateNewJangkiAlias(alias,data.manualCode);
     if(!choice.save){$('statusBox').innerHTML=`<p class="warn">${esc(choice.message)}</p>`;return;}
     data.sharedCodeApproved=choice.sharedCodeApproved;
+    const prior=cloud.customerAliases.get(norm(alias));if(prior?.history)data.history=[...prior.history];
     await userCol('customerAliases').doc(safeId(alias)).set(data,{merge:true});
-    cloud.customerAliases.set(norm(alias),{...data,updatedAt:null});renderCustomerRulesAfterSave();
+    cloud.customerAliases.set(norm(alias),{...prior,...data,updatedAt:null});renderCustomerRulesAfterSave();
     await processAll(state.parsed?.ticketOverrides||{});
     $('statusBox').innerHTML=`<p class="ok">✓ ${message}</p>`;
   }catch(e){alert(e.message||e)}
@@ -446,11 +449,13 @@ async function saveCustomerDuplicateAlias(groupIndex){
       updatedAt:firebase.firestore.FieldValue.serverTimestamp()
     };
 
+    requireCustomerRuleGroup(g.alias,data.manualCode);
     const choice=await validateNewJangkiAlias(g.alias,data.manualCode);
     if(!choice.save){$('statusBox').innerHTML=`<p class="warn">${esc(choice.message)}</p>`;return;}
     data.sharedCodeApproved=choice.sharedCodeApproved;
+    const prior=cloud.customerAliases.get(norm(g.alias));if(prior?.history)data.history=[...prior.history];
     await userCol('customerAliases').doc(safeId(g.alias)).set(data,{merge:true});
-    cloud.customerAliases.set(norm(g.alias),{...data,updatedAt:null});renderCustomerRulesAfterSave();
+    cloud.customerAliases.set(norm(g.alias),{...prior,...data,updatedAt:null});renderCustomerRulesAfterSave();
 
     await processAll(state.parsed?.ticketOverrides||{});
     $('statusBox').innerHTML=`<p class="ok">✓ <b>${esc(g.alias)}</b> → <b>${esc(target.name)}</b> (${esc(target.code)})로 영구매칭했습니다. 같은 이름의 판매·현금 거래에 모두 적용했습니다.</p>`;

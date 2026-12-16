@@ -75,12 +75,13 @@ loadCloudData=async function(){
   setFirebaseSyncStatus('Firebase 기준정보 불러오는 중…','loading');
   $('statusBox').innerHTML='<p>Firebase 기준정보를 불러오는 중입니다...</p>';
 
-  const [is,as,cas,vs,cm]=await Promise.all([
+  const [is,as,cas,vs,cm,cad]=await Promise.all([
     userCol('items').get(),
     userCol('itemAliases').get(),
     userCol('customerAliases').get(),
     userCol('vatRules').get(),
-    loadCustomerMasterFromFirebase()
+    loadCustomerMasterFromFirebase(),
+    userCol('customerAuditDecisions').get().catch(e=>{console.warn('유사명 확정 기록 조회 실패',e);return {docs:[]}})
   ]);
 
   cloud.customers=cm.entries||[];
@@ -89,8 +90,11 @@ loadCloudData=async function(){
   cloud.aliases=new Map(as.docs.map(d=>[norm(d.data().alias),d.data()]));
   renderItemRuleManager();
   cloud.customerAliases=new Map(cas.docs.map(d=>[norm(d.data().alias),d.data()]));
+  cloud.customerAuditDecisions=new Map(cad.docs.map(d=>[d.id,d.data()]));
   cloud.vatRules=new Map(vs.docs.map(d=>[norm(d.data().customer),d.data().mode]));
   rebuildCloudMaps();
+  // 기존에 저장된 규칙 중 그룹명을 설정하지 않은 거래처는 서버에서도 정리한다.
+  try{await pruneUngroupedCustomerAliases()}catch(e){console.error('그룹 미설정 거래처규칙 정리 실패',e);showCustomerNotice('거래처규칙 정리 확인', ['그룹 미설정 규칙의 서버 삭제가 완료되지 않았습니다. 다시 로그인하거나 거래처리스트 업데이트를 실행해 주세요.'])}
   renderRulesDashboard();
   updateMasterStats();
   updateAuthUI();

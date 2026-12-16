@@ -797,3 +797,14 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
 .arDateStatusV486{font-size:11px;line-height:1.45;color:#475569;max-width:420px}
 .arDateCompareV486{font-size:10px;color:#6b7280;white-space:nowrap;margin-left:3px}
 .arDateMainV486{display:inline-block}
+
+/* v4.89 거래처 변경/불일치 안내 */
+.customerChangeNoticeCard{max-width:690px;width:min(96vw,690px)}
+.customerChangeNoticeList{max-height:min(53vh,440px);overflow:auto;margin:10px 0;border:1px solid var(--line,#dce1e6);border-radius:8px;padding:8px 10px;font-size:12px;line-height:1.6}
+.customerNoticeLine{padding:6px 2px;border-bottom:1px solid #e7e9ed;white-space:pre-wrap;overflow-wrap:anywhere}
+.customerNoticeLine:last-child{border-bottom:none}
+
+/* v4.90: 유사명 검토 완료/취소 동작 */
+.ruleAuditActions{display:flex;gap:4px;min-width:115px;flex-wrap:wrap;align-items:center}
+.ruleAuditActions .btn{font-size:10px;font-weight:500;white-space:nowrap}
+.ruleAuditList table{min-width:950px}

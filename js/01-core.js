@@ -58,7 +58,7 @@ async function loadBizRegDynamicExclusions(){
 }
 
 let app=null,auth=null,db=null,user=null;
-let cloud={ready:false,customers:[],customerMasterMeta:null,items:[],aliases:new Map(),customerAliases:new Map(),runtimeCustomers:[],vatRules:new Map(),customerMaps:{jangki:new Map(),ecount:new Map()},itemMap:new Map(),itemByCode:new Map(),itemNameToCodes:new Map()};
+let cloud={ready:false,customers:[],customerMasterMeta:null,items:[],aliases:new Map(),customerAliases:new Map(),customerAuditDecisions:new Map(),runtimeCustomers:[],vatRules:new Map(),customerMaps:{jangki:new Map(),ecount:new Map()},itemMap:new Map(),itemByCode:new Map(),itemNameToCodes:new Map()};
 let state={salesRows:[],baseSalesRows:[],salesRowMeta:[],cashRows:[],cashReceiptRows:[],receiptValidation:null,settlementSummaries:[],generalCustomerRows:[],issues:[],vatPending:[],autoVatApplied:[],meta:{},parsed:null};
 let currentReceiptConfirmations={};
 let currentReceiptDraftDates={};
@@ -380,60 +380,16 @@ function customerByLatestCode(code){
   if(!code)return null;
   return (cloud.runtimeCustomers||[]).find(c=>norm(c.code)===code)||null;
 }
-function resolveSavedCustomerAliasTarget(maps,alias){
+function resolveSavedCustomerAliasTarget(maps,alias,date){
   if(!alias)return null;
-
-  // 저장 당시의 이카운트명/장끼명을 최신 거래처리스트에서 다시 찾는다.
-  // 코드가 변경되었더라도 이름이 이어져 있으면 최신 코드로 자동 연결된다.
-  const names=[alias.targetName,alias.targetJangkiName].map(norm).filter(Boolean);
-  const seen=new Set();
-  for(const n of names){
-    if(seen.has(n))continue;
-    seen.add(n);
-    const e=mapResolve(maps.ecount,n);
-    if(e.ok)return {...e,via:'customerAliasLatestName'};
-    const j=mapResolve(maps.jangki,n);
-    if(j.ok)return {...j,via:'customerAliasLatestName'};
-  }
-
-  const manual=norm(alias.manualCode||'');
-  if(manual&&customerByLatestCode(manual)){
-    return {ok:true,value:manual,via:'customerManualCodeValidated'};
-  }
-
-  // v4.56: 사용자가 '최신 거래처리스트에 없어도 이 코드로 쓰겠다'고
-  // 명시적으로 다시 저장한 수기코드는 허용한다.
-  // 예전 규칙 중 단순히 오래되어 사라진 코드는 이 플래그가 없으므로 자동사용되지 않는다.
-  if(manual&&alias.allowMissingCode===true){
-    return {ok:true,value:manual,via:'customerManualCodeExplicit'};
-  }
+  // 새 구현은 원본 장끼명과 거래일/적용일을 우선한다. 구버전 alias 필드도 유지.
+  if(typeof resolveCustomerAtDate==='function')return resolveCustomerAtDate(maps,norm(alias.alias),date);
   return null;
 }
-function resolveCustomer(maps,name){
-  const key=norm(name),alias=cloud.customerAliases.get(key);
-  // v4.55: 사용자 규칙은 우선하되, 사라진 과거 거래처코드는 절대 변환에 사용하지 않는다.
-  if(alias){
-    if(alias.disabled)return {ok:false,type:'blocked',via:'customerDisabled'};
-    const saved=resolveSavedCustomerAliasTarget(maps,alias);
-    if(saved)return saved;
-  }
-
-  // 저장규칙이 오래되어 무효가 되었더라도 최신 거래처리스트의 현재 명칭으로 다시 자동매칭 시도.
-  const j=mapResolve(maps.jangki,key),e=mapResolve(maps.ecount,key);
-  if(j.ok)return {...j,via:alias?'customerAliasFallbackLatest':'jangki'};
-  if(e.ok)return {...e,via:alias?'customerAliasFallbackLatest':'ecount'};
-  if(j.type==='ambiguous')return j;if(e.type==='ambiguous')return e;
-
-  if(alias?.manualCode&&!customerByLatestCode(alias.manualCode)&&alias.allowMissingCode!==true){
-    return {
-      ok:false,
-      type:'missing',
-      via:'staleCustomerAlias',
-      staleCode:norm(alias.manualCode),
-      detail:`저장된 수동매칭 코드 ${norm(alias.manualCode)}은(는) 최신 거래처리스트에 없습니다. 필요하면 검수창에서 같은 코드를 직접 다시 입력해 수기코드로 허용할 수 있습니다.`
-    };
-  }
-  return {ok:false,type:'missing'};
+function resolveCustomer(maps,name,date){
+  if(typeof resolveCustomerAtDate==='function')return resolveCustomerAtDate(maps,name,date);
+  const key=norm(name),j=mapResolve(maps.jangki,key),e=mapResolve(maps.ecount,key);
+  return j.ok?j:e;
 }
 function resolveItem(map,name){const key=norm(name);const once=currentItemOneTimeAliases[key];if(once?.itemCode)return {ok:true,value:once.itemCode,via:'jobItemAlias'};const alias=cloud.aliases.get(key); if(alias){if(alias.disabled)return {ok:false,type:'blocked',via:'itemDisabled'};return {ok:true,value:alias.itemCode,via:'alias'}} return mapResolve(map,name)}
 

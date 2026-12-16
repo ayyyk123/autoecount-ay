@@ -62,12 +62,13 @@ async function loadCloudData(){
   updateAuthUI();
   setFirebaseSyncStatus('Firebase 데이터 불러오는 중…','loading');
   $('statusBox').innerHTML='<p>Firebase 기준정보를 불러오는 중입니다...</p>';
-  const [is,as,cas,vs,cm]=await Promise.all([
+  const [is,as,cas,vs,cm,cad]=await Promise.all([
     userCol('items').get(),
     userCol('itemAliases').get(),
     userCol('customerAliases').get(),
     userCol('vatRules').get(),
-    loadCustomerMasterFromFirebase()
+    loadCustomerMasterFromFirebase(),
+    userCol('customerAuditDecisions').get().catch(e=>{console.warn('유사명 확정 기록 조회 실패',e);return {docs:[]}})
   ]);
   cloud.customers=cm.entries||[];
   cloud.customerMasterMeta=cm.meta||null;
@@ -75,8 +76,11 @@ async function loadCloudData(){
   cloud.aliases=new Map(as.docs.map(d=>[norm(d.data().alias),d.data()]));
   renderItemRuleManager();
   cloud.customerAliases=new Map(cas.docs.map(d=>[norm(d.data().alias),d.data()]));
+  cloud.customerAuditDecisions=new Map(cad.docs.map(d=>[d.id,d.data()]));
   cloud.vatRules=new Map(vs.docs.map(d=>[norm(d.data().customer),d.data().mode]));
   rebuildCloudMaps();
+  // 기존에 저장된 규칙 중 그룹명을 설정하지 않은 거래처는 서버에서도 정리한다.
+  try{await pruneUngroupedCustomerAliases()}catch(e){console.error('그룹 미설정 거래처규칙 정리 실패',e);showCustomerNotice('거래처규칙 정리 확인', ['그룹 미설정 규칙의 서버 삭제가 완료되지 않았습니다. 다시 로그인하거나 거래처리스트 업데이트를 실행해 주세요.'])}
   renderRulesDashboard();
   updateMasterStats();
   updateAuthUI();
@@ -158,6 +162,7 @@ function parseCustomerEntries(wb){
         nameI=pick(['거래처명']),
         jangkiI=pick(['장끼거래처명']),
         useI=pick(['사용구분']),
+        appliedI=pick(['적용일','적용 일','적용기간','적용 기간']),
         groupI=pick(['거래처계층그룹명','거래처계층그룹','계층그룹','계층그룹명','거래처그룹']),
         statusI=pick(['휴폐업상태','휴/폐업상태','휴업/폐업','휴/폐업','휴폐업','휴/폐업구분','사업자상태','사업자상태명','상태']),
         branchI=pick(['지점','매장/창고','구분']),
@@ -178,6 +183,7 @@ function parseCustomerEntries(wb){
     else if(/휴업/.test(statusText))status=status||'휴업';
     out.push({
       code,name,jangkiName,
+      applied:appliedI>=0?norm(r[appliedI]):'',
       use:useI>=0?norm(r[useI]):'',
       group:groupI>=0?norm(r[groupI]):'',
       status,
@@ -198,11 +204,98 @@ async function importCustomers(){
     $('statusBox').innerHTML='<p>거래처 기준정보 업데이트 중...</p>';
     const entries=parseCustomerEntries(await readWb(file));
     if(!entries.length)throw new Error('거래처리스트에서 거래처를 찾지 못했습니다.');
+    // 저장 전 기존 규칙의 현재 코드와 적용일을 기록한다.
+    const before=new Map();
+    const oldNames=new Set([...(cloud.customerMaps?.jangki?.keys?.()||[]),...(cloud.customerAliases?.keys?.()||[])]);
+    for(const c of cloud.runtimeCustomers||[])if(!norm(c.jangkiName)&&norm(c.name))oldNames.add(norm(c.name));
+    for(const key of oldNames){
+      const alias=cloud.customerAliases?.get(key);
+      if(alias?.disabled)continue;
+      before.set(key,{result:resolveCustomerAtDate(cloud.customerMaps,key),alias});
+    }
     await saveCustomerMasterToFirebase(entries,file.name);
     cloud.customers=entries;
     rebuildCustomerMapsFromEntries(entries);
+    const removedRules=await pruneUngroupedCustomerAliases();
+    const changed=[],warnings=[],updates=[];
+    for(const [key,old] of before){
+      if(!customerGroupMatches(key))continue; // 삭제한 무그룹 규칙을 다시 생성하지 않는다.
+      const current=resolveCustomerAtDate(cloud.customerMaps,key);
+      if(!current.ok){
+        const oldCode=norm(old.result?.ok?old.result.value:old.alias?.manualCode);
+        const futureRows=customerEffectiveCandidates(key,old.alias).rows;
+        const futureStarts=[...new Set(futureRows.map(c=>customerAppliedPeriod(c.applied).start).filter(x=>x&&x>customerAsOf()))].sort();
+        const start=futureStarts[0]||'';
+        const future=start?customerChooseByAppliedDate(futureRows,start):null;
+        if(current.type==='missing'&&oldCode&&future?.ok&&norm(future.value)!==oldCode){
+          const previous=old.result?.customer,through=customerDayBefore(start),history=[...(old.alias?.history||[])];
+          if(!history.some(h=>norm(h.code)===oldCode&&h.through===through))history.push({code:oldCode,name:old.alias?.targetName||previous?.name||'',jangkiName:old.alias?.targetJangkiName||previous?.jangkiName||'',through,source:'previousRule'});
+          const data={...(old.alias||{}),alias:key,manualCode:future.value,targetName:future.customer?.name||'',targetJangkiName:future.customer?.jangkiName||'',history,disabled:false,source:old.alias?.source||'masterHistoryAuto',updatedAt:firebase.firestore.FieldValue.serverTimestamp()};
+          updates.push(data);
+          changed.push(`${key}: ${oldCode} → ${future.value} (${start}부터 적용 예정)`);
+          continue;
+        }
+        // 완전히 사라진 오래된 기본 거래처 수천 건은 알림을 폭증시키지 않는다.
+        if(old.alias)warnings.push(`${key}: ${current.type==='ambiguous'?'적용일 중복 또는 다중 코드':'새 거래처리스트에서 매칭 확인 필요'}${current.values?.length?' ('+current.values.join(', ')+')':''}`);
+        continue;
+      }
+      if(current.history)continue; // 아직 새 코드 적용 전: 저장된 미래코드를 과거 이력코드로 덮어쓰지 않음
+      const oldCode=norm(old.result?.ok?old.result.value:old.alias?.manualCode),newCode=norm(current.value);
+      const target=current.customer||customerByLatestCode(newCode);
+      if(oldCode!==newCode)changed.push(`${key}: ${oldCode||'(기존 없음)'} → ${newCode} (${target?.name||''})`);
+      if(old.alias&&(oldCode!==newCode||norm(old.alias.manualCode)!==newCode||norm(old.alias.targetName)!==norm(target?.name)||norm(old.alias.targetJangkiName)!==norm(target?.jangkiName)) || !old.alias&&oldCode&&oldCode!==newCode){
+        const history=[...(old.alias?.history||[])];
+        const start=current.period?.start||'';
+        if(oldCode&&oldCode!==newCode&&start){
+          const through=customerDayBefore(start),previous=old.result?.customer;
+          // 수기규칙이 없던 기본 연결도 이전 코드를 이력에 남겨 과거 매출에 적용한다.
+          if(!history.some(h=>norm(h.code)===oldCode&&h.through===through))history.push({code:oldCode,name:old.alias?.targetName||previous?.name||'',jangkiName:old.alias?.targetJangkiName||previous?.jangkiName||'',through,source:'previousRule'});
+        }else if(oldCode&&oldCode!==newCode&&!start){
+          warnings.push(`${key}: ${oldCode} → ${newCode} (새 코드의 정확한 적용일이 없어 과거 코드의 사용기간을 확정할 수 없음)`);
+        }
+        // 적용일 불명이면 구코드의 유효기간을 만들어낼 수 없다. 기본 연결은 새 목록을 사용한다.
+        if(old.alias||history.length){
+          const data={...(old.alias||{}),alias:key,manualCode:newCode,targetName:target?.name||old.alias?.targetName||'',targetJangkiName:target?.jangkiName||'',history,disabled:false,source:old.alias?.source||'masterHistoryAuto',updatedAt:firebase.firestore.FieldValue.serverTimestamp()};
+          updates.push(data);
+        }
+      }
+      if(current.warning)warnings.push(`${key}: ${current.warning} (거래처리스트 장끼명: ${current.customer?.jangkiName||'-'})`);
+    }
+    // 규칙 저장값 자체도 최신 코드로 갱신한다. 이전 규칙은 필요하면 history에 기록.
+    for(let i=0;i<updates.length;i+=300){
+      const batch=db.batch();for(const data of updates.slice(i,i+300))batch.set(userCol('customerAliases').doc(safeId(data.alias)),data,{merge:false});
+      await batch.commit();
+      for(const data of updates.slice(i,i+300))cloud.customerAliases.set(data.alias,{...data,updatedAt:null});
+    }
+    if(selectedFiles.jangki?.length){
+      try{
+        const books=await Promise.all(selectedFiles.jangki.map(readWb));
+        const seen=new Set();
+        for(let i=0;i<books.length;i++){
+          const wb=books[i],file=selectedFiles.jangki[i];
+          for(const sheet of wb.SheetNames){
+            const a=aoaFromSheet(wb,sheet),hi1=findHeader(a,['받는곳']),hi2=hi1<0?findHeader(a,['판매처']):-1,hi=hi1>=0?hi1:hi2;
+            if(hi<0)continue;
+            const h=a[hi].map(norm),nameCol=h.indexOf(hi1>=0?'받는곳':'판매처'),dateCol=h.indexOf('일자');
+            const fnDate=dateFromFilename(file.name);
+            for(const row of a.slice(hi+1)){
+              const key=norm(row[nameCol]);if(!key)continue;
+              recentSalesJangkiNames.add(key);
+              const d=dateCol>=0?ymd(row[dateCol])||fnDate:fnDate;
+              const k=key+'|'+d;if(seen.has(k))continue;seen.add(k);
+              const rr=resolveCustomer(cloud.customerMaps,key,d);
+              if(rr.type==='jangkiMismatch'||rr.warning)warnings.push(`${key} (${d||'날짜 미지정'}): 판매입력 장끼명과 이카운트 장끼명 불일치 · ${rr.customer?.jangkiName||''} / 코드 ${rr.ok?rr.value:(rr.values||[]).join(', ')}`);
+            }
+          }
+        }
+      }catch(e){console.warn('장끼-거래처리스트 이름 검사 실패',e);warnings.push('선택한 판매장끼 파일의 이름 대조에 실패했습니다. 매출변환 검수에서 다시 확인해 주세요.')}
+    }
+    renderCustomerRulesAfterSave();
     updateMasterStats();
-    $('statusBox').innerHTML=`<p class="ok">✓ 거래처 기준정보 ${entries.length.toLocaleString()}개를 <b>${esc(file.name)}</b> 기준으로 업데이트했습니다.</p>`;
+    $('statusBox').innerHTML=`<p class="ok">✓ 거래처 기준정보 ${entries.length.toLocaleString()}개를 <b>${esc(file.name)}</b> 기준으로 업데이트했습니다. · 그룹 미설정 규칙 삭제 ${removedRules}건 · 코드 변경 ${changed.length}건 · 확인 필요 ${warnings.length}건</p>`;
+    if(changed.length||warnings.length)showCustomerNotice('거래처리스트 변경사항 · 적용일 검토',[
+      ...changed.map(x=>'코드 변경: '+x),...warnings.map(x=>'확인 필요: '+x)
+    ]);
   }catch(e){showError(e)}
 }
 

@@ -9,6 +9,7 @@ const OPERATIONAL_BACKUP_COLLECTIONS=[
   'items',
   'itemAliases',
   'customerAliases',
+  'customerAuditDecisions',
   'vatRules',
   'bizRegRequestExclusions',
   'taxInvoiceChecks',
@@ -54,7 +55,7 @@ const OPERATIONAL_BACKUP_CATEGORIES=[
     'arHistoryChunks','arWeeks','arWeekChunks','arWeekActions','arCustomerSettings'
    ],settings:['arHistoryMeta','arTablePresets','arRetentionV484'],localKeys:['autoecount-ay-ar-last-week-v1','autoecount-ay-ar-filter-v1']},
   {id:'rules',label:'규칙관리',collections:[
-    'customerMasterChunks','items','itemAliases','customerAliases','vatRules','shinsangDepositAliases'
+    'customerMasterChunks','items','itemAliases','customerAliases','customerAuditDecisions','vatRules','shinsangDepositAliases'
    ],settings:['customerMaster'],localKeys:[]},
   {id:'activity',label:'작업기록',collections:['activityLogs'],settings:[],localKeys:[]}
 ];
