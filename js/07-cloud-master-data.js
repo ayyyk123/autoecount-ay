@@ -196,7 +196,85 @@ function parseCustomerEntries(wb){
   return out;
 }
 
+/* v4.91: 거래처리스트를 서버에 저장하기 전에 현재 규칙과 새 파일을 비교하고
+   사용자가 확인한 경우에만 변경을 적용한다. 원본 매출자료 및 확정 판정은 건드리지 않는다. */
+let customerImportActive=false;
+let customerUpdatePreviewOpen=false;
+function customerMasterRuleDiffs(nextEntries){
+  const oldRows=(cloud.runtimeCustomers||[]).filter(c=>!c.use||norm(c.use)==='YES');
+  const newRows=(nextEntries||[]).filter(c=>!c.use||norm(c.use)==='YES');
+  // 규칙관리에서 확인하는 이름(장끼명 우선)과 기존에 저장된 수동규칙만 비교한다.
+  const keys=new Set();
+  for(const c of [...oldRows,...newRows])if(norm(c.group)){
+    const key=norm(c.jangkiName)||norm(c.name);if(key)keys.add(key);
+  }
+  for(const key of cloud.customerAliases?.keys?.()||[])keys.add(norm(key));
+  const normalized=(key,rows)=>{
+    const saved=cloud.customerAliases?.get(key);
+    const matched=customerEffectiveCandidates(key,saved,rows).rows;
+    // 후보가 코드만으로 검색되더라도 거래처계층그룹 정보는 표시해야 한다.
+    const list=matched.map(c=>({code:norm(c.code),name:norm(c.name),jangki:norm(c.jangkiName),applied:norm(c.applied),group:norm(c.group),use:norm(c.use),status:norm(c.status)}))
+      .sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b),'ko'));
+    const pick=customerChooseByAppliedDate(matched,customerAsOf());
+    return {list,pick};
+  };
+  const diffs=[];
+  for(const key of keys){
+    const before=normalized(key,oldRows),after=normalized(key,newRows);
+    // 변경 이력·그룹 정보뿐 아니라 실제 저장된 사용자 연결과 새 목록도 비교한다.
+    const stored=cloud.customerAliases?.get(key);
+    const storedCode=norm(stored?.manualCode),storedRows=after.list.filter(r=>r.code===storedCode);
+    const storedReasons=[];
+    if(stored&&!stored.disabled&&!stored.allowMissingCode&&storedCode){
+      if(!storedRows.length)storedReasons.push('저장 규칙의 거래처코드 불일치');
+      else{
+        if(norm(stored.targetName)&&!storedRows.some(r=>r.name===norm(stored.targetName)))storedReasons.push('저장 규칙의 거래처명 불일치');
+        if(norm(stored.targetJangkiName)&&!storedRows.some(r=>r.jangki===norm(stored.targetJangkiName)))storedReasons.push('저장 규칙의 장끼명 불일치');
+      }
+    }
+    if(JSON.stringify(before.list)===JSON.stringify(after.list)&&!storedReasons.length)continue;
+    if(!before.list.length&&!after.list.length&&!storedReasons.length)continue;
+    const category=!before.list.length?'새 규칙':!after.list.length?'목록에서 제외':'정보 변경';
+    const oldCodes=[...new Set(before.list.map(v=>v.code))].join(' / '),newCodes=[...new Set(after.list.map(v=>v.code))].join(' / ');
+    const reasons=[...storedReasons];
+    if(oldCodes!==newCodes)reasons.push('거래처코드');
+    for(const [field,label] of [['name','거래처명'],['jangki','이카운트 장끼명'],['applied','적용일'],['group','계층그룹명'],['use','사용구분'],['status','휴폐업상태']]){
+      const oldVals=[...new Set(before.list.map(v=>v[field]))].sort().join(' / '),newVals=[...new Set(after.list.map(v=>v[field]))].sort().join(' / ');
+      if(oldVals!==newVals)reasons.push(label);
+    }
+    if(!reasons.length)reasons.push('이력/연결 구성');
+    const format=items=>items.length?items.map(v=>`${v.code||'-'} · ${v.name||'-'}${v.applied?' · 적용일 '+v.applied:''}${v.group?' · '+v.group:' · 그룹 없음'}${v.jangki?' · 장끼 '+v.jangki:''}`).join('\n'):'등록 없음';
+    const storedText=storedReasons.length?`저장 규칙: ${storedCode} · ${norm(stored.targetName)||'-'} · 장끼 ${norm(stored.targetJangkiName)||'-'}\n`:'';
+    diffs.push({key,category,reasons:reasons.join(' · '),oldText:storedText+format(before.list),newText:format(after.list)});
+  }
+  const order={'정보 변경':0,'목록에서 제외':1,'새 규칙':2};
+  return diffs.sort((a,b)=>(order[a.category]||0)-(order[b.category]||0)||a.key.localeCompare(b.key,'ko'));
+}
+function confirmCustomerMasterUpdate(fileName,diffs){
+  if(!diffs.length)return Promise.resolve(true);
+  if(customerUpdatePreviewOpen)return Promise.resolve(false);
+  const modal=$('customerUpdatePreviewModal'),list=$('customerUpdatePreviewList'),summary=$('customerUpdatePreviewSummary');
+  if(!modal||!list||!summary)throw new Error('거래처 변경사항 확인창을 찾지 못했습니다. 규칙을 보호하기 위해 업데이트하지 않았습니다.');
+  const count={};for(const d of diffs)count[d.category]=(count[d.category]||0)+1;
+  summary.textContent=`${fileName} · 기존 규칙과 다른 거래처 ${diffs.length.toLocaleString()}건 (${Object.entries(count).map(([k,v])=>k+' '+v+'건').join(' · ')})`;
+  // 텍스트는 HTML로 실행하지 않고 특수문자를 이스케이프해 표시한다.
+  list.innerHTML=`<table class="customerUpdateReviewTable"><thead><tr><th>장끼명 / 변경항목</th><th>현재 저장된 정보</th><th>새 거래처리스트 정보</th></tr></thead><tbody>${diffs.slice(0,250).map(d=>`<tr><td><b>${esc(d.key)}</b><small>${esc(d.category)} · ${esc(d.reasons)}</small></td><td>${esc(d.oldText)}</td><td>${esc(d.newText)}</td></tr>`).join('')}</tbody></table>${diffs.length>250?`<p class="rulesHint">변경사항 ${diffs.length}건 중 250건만 표시합니다. 모든 변경사항은 승인 시 함께 적용됩니다.</p>`:''}`;
+  const apply=$('customerUpdatePreviewApply'),cancel=$('customerUpdatePreviewCancel');
+  const prior=document.activeElement;
+  customerUpdatePreviewOpen=true;modal.hidden=false;cancel.focus();
+  return new Promise(resolve=>{
+    const finish=ok=>{
+      customerUpdatePreviewOpen=false;modal.hidden=true;
+      apply.removeEventListener('click',yes);cancel.removeEventListener('click',no);document.removeEventListener('keydown',key);
+      prior?.focus?.();resolve(ok);
+    };
+    const yes=()=>finish(true),no=()=>finish(false),key=e=>{if(e.key==='Escape'){e.preventDefault();finish(false)}};
+    apply.addEventListener('click',yes);cancel.addEventListener('click',no);document.addEventListener('keydown',key);
+  });
+}
 async function importCustomers(){
+  if(customerImportActive)return;
+  customerImportActive=true;
   try{
     if(!selectedFiles.customer.length)throw new Error('최신 전체 거래처리스트 파일을 선택해 주세요.');
     if(!user)throw new Error('로그인이 필요합니다.');
@@ -204,6 +282,11 @@ async function importCustomers(){
     $('statusBox').innerHTML='<p>거래처 기준정보 업데이트 중...</p>';
     const entries=parseCustomerEntries(await readWb(file));
     if(!entries.length)throw new Error('거래처리스트에서 거래처를 찾지 못했습니다.');
+    const diffs=customerMasterRuleDiffs(entries);
+    if(diffs.length&&!await confirmCustomerMasterUpdate(file.name,diffs)){
+      $('statusBox').innerHTML='<p>거래처 업데이트를 취소했어. 기존 규칙과 거래처리스트는 그대로 유지돼.</p>';
+      return;
+    }
     // 저장 전 기존 규칙의 현재 코드와 적용일을 기록한다.
     const before=new Map();
     const oldNames=new Set([...(cloud.customerMaps?.jangki?.keys?.()||[]),...(cloud.customerAliases?.keys?.()||[])]);
@@ -217,7 +300,7 @@ async function importCustomers(){
     cloud.customers=entries;
     rebuildCustomerMapsFromEntries(entries);
     const removedRules=await pruneUngroupedCustomerAliases();
-    const changed=[],warnings=[],updates=[];
+    const changed=[],warnings=[],salesWarnings=[],updates=[];
     for(const [key,old] of before){
       if(!customerGroupMatches(key))continue; // 삭제한 무그룹 규칙을 다시 생성하지 않는다.
       const current=resolveCustomerAtDate(cloud.customerMaps,key);
@@ -284,19 +367,18 @@ async function importCustomers(){
               const d=dateCol>=0?ymd(row[dateCol])||fnDate:fnDate;
               const k=key+'|'+d;if(seen.has(k))continue;seen.add(k);
               const rr=resolveCustomer(cloud.customerMaps,key,d);
-              if(rr.type==='jangkiMismatch'||rr.warning)warnings.push(`${key} (${d||'날짜 미지정'}): 판매입력 장끼명과 이카운트 장끼명 불일치 · ${rr.customer?.jangkiName||''} / 코드 ${rr.ok?rr.value:(rr.values||[]).join(', ')}`);
+              if(rr.type==='jangkiMismatch'||rr.warning)salesWarnings.push(`${key} (${d||'날짜 미지정'}): 판매입력 장끼명과 이카운트 장끼명 불일치 · ${rr.customer?.jangkiName||''} / 코드 ${rr.ok?rr.value:(rr.values||[]).join(', ')}`);
             }
           }
         }
-      }catch(e){console.warn('장끼-거래처리스트 이름 검사 실패',e);warnings.push('선택한 판매장끼 파일의 이름 대조에 실패했습니다. 매출변환 검수에서 다시 확인해 주세요.')}
+      }catch(e){console.warn('장끼-거래처리스트 이름 검사 실패',e);salesWarnings.push('선택한 판매장끼 파일의 이름 대조에 실패했습니다. 매출변환 검수에서 다시 확인해 주세요.')}
     }
     renderCustomerRulesAfterSave();
     updateMasterStats();
-    $('statusBox').innerHTML=`<p class="ok">✓ 거래처 기준정보 ${entries.length.toLocaleString()}개를 <b>${esc(file.name)}</b> 기준으로 업데이트했습니다. · 그룹 미설정 규칙 삭제 ${removedRules}건 · 코드 변경 ${changed.length}건 · 확인 필요 ${warnings.length}건</p>`;
-    if(changed.length||warnings.length)showCustomerNotice('거래처리스트 변경사항 · 적용일 검토',[
-      ...changed.map(x=>'코드 변경: '+x),...warnings.map(x=>'확인 필요: '+x)
-    ]);
-  }catch(e){showError(e)}
+    $('statusBox').innerHTML=`<p class="ok">✓ 거래처 기준정보 ${entries.length.toLocaleString()}개를 <b>${esc(file.name)}</b> 기준으로 업데이트했습니다. · 그룹 미설정 규칙 삭제 ${removedRules}건 · 코드 변경 ${changed.length}건 · 확인 필요 ${warnings.length+salesWarnings.length}건</p>`;
+    // 변경 내용은 업데이트 승인 전에 한 번만 보여준다. 장끼 파일에만 있는 불일치는 별도 통지한다.
+    if(salesWarnings.length)showCustomerNotice('매출변환 시 확인할 사항',salesWarnings.map(x=>'확인 필요: '+x));
+  }catch(e){showError(e)}finally{customerImportActive=false}
 }
 
 async function buildRuntimeCustomerMaps(){

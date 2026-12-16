@@ -808,3 +808,24 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
 .ruleAuditActions{display:flex;gap:4px;min-width:115px;flex-wrap:wrap;align-items:center}
 .ruleAuditActions .btn{font-size:10px;font-weight:500;white-space:nowrap}
 .ruleAuditList table{min-width:950px}
+
+/* v4.91 거래처리스트 업데이트 사전 비교 */
+.customerUpdatePreviewCard{width:min(96vw,1040px);max-width:1040px;max-height:88vh;display:flex;flex-direction:column;gap:7px}
+.customerUpdatePreviewList{min-height:80px;max-height:54vh;overflow:auto;border:1px solid #e2e8f0;border-radius:8px}
+.customerUpdateReviewTable{width:100%;border-collapse:collapse;font-size:12px}
+.customerUpdateReviewTable th{position:sticky;top:0;background:#f8fafc;color:#475569;text-align:left;z-index:1}
+.customerUpdateReviewTable td,.customerUpdateReviewTable th{padding:9px 10px;border-bottom:1px solid #e2e8f0;vertical-align:top}
+.customerUpdateReviewTable td{white-space:pre-line;overflow-wrap:anywhere}
+.customerUpdateReviewTable td:first-child{min-width:150px}
+.customerUpdateReviewTable small{display:block;color:#64748b;font-size:11px;margin-top:4px}
+.customerUpdatePreviewActions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+@media(max-width:620px){.customerUpdatePreviewCard{padding:12px}.customerUpdateReviewTable{font-size:11px}.customerUpdateReviewTable td,.customerUpdateReviewTable th{padding:7px 5px}}
+
+/* v4.92 유사 장끼명 일괄 확정 */
+.ruleAuditBulkBar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;padding:5px 1px 8px}
+.ruleAuditBulkBar .btn{font-size:10px;font-weight:500;padding:6px 9px}
+.ruleAuditBulkBar .btn:disabled{opacity:.45;cursor:not-allowed}
+.ruleAuditBulkStatus{font-size:10px;color:#475569}
+.ruleAuditCheck{text-align:center;width:32px;min-width:32px;vertical-align:middle!important}
+.ruleAuditCheck input[type="checkbox"]{width:15px;height:15px;margin:0;vertical-align:middle;cursor:pointer;accent-color:#4f46e5}
+.ruleAuditCheck input[type="checkbox"]:disabled{cursor:default}
