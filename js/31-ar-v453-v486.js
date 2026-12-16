@@ -93,6 +93,7 @@ loadCloudData=async function(){
   cloud.customerAuditDecisions=new Map(cad.docs.map(d=>[d.id,d.data()]));
   cloud.vatRules=new Map(vs.docs.map(d=>[norm(d.data().customer),d.data().mode]));
   rebuildCloudMaps();
+  try{await loadCustomerPendingReview()}catch(e){console.error("거래처 변경 검토 대기자료 불러오기 실패",e);cloud.customerPending=null;showCustomerNotice("거래처 검토자료 불러오기 실패",[e.message||String(e)])}
   // 기존에 저장된 규칙 중 그룹명을 설정하지 않은 거래처는 서버에서도 정리한다.
   try{await pruneUngroupedCustomerAliases()}catch(e){console.error('그룹 미설정 거래처규칙 정리 실패',e);showCustomerNotice('거래처규칙 정리 확인', ['그룹 미설정 규칙의 서버 삭제가 완료되지 않았습니다. 다시 로그인하거나 거래처리스트 업데이트를 실행해 주세요.'])}
   renderRulesDashboard();

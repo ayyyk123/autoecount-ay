@@ -57,6 +57,83 @@ function rebuildCustomerMapsFromEntries(entries){
   return {jangki,ecount};
 }
 
+/* v4.93: 거래처리스트 변경내용은 규칙관리 검토함에 보관한다. 승인 전 운영 규칙 변경 금지. */
+function customerReviewKey(row){return norm(row?.jangkiName)||norm(row?.name)}
+function customerPendingCount(){return cloud.customerPending?.diffs?.length||0}
+function customerPendingCounts(){
+  const pending=cloud.customerPending;
+  const counts={total:0,waiting:0,apply:0,keep:0};
+  if(!pending)return counts;
+  for(const d of pending.diffs||[]){
+    counts.total++;
+    const choice=pending.decisions?.get(d.key);
+    if(choice==='apply')counts.apply++;
+    else if(choice==='keep')counts.keep++;
+    else counts.waiting++;
+  }
+  return counts;
+}
+async function loadCustomerPendingReview(){
+  const ms=await userCol('settings').doc('customerMasterPending').get();
+  if(!ms.exists||!ms.data()?.version){cloud.customerPending=null;return}
+  const meta=ms.data(),version=String(meta.version||'');
+  const [chunks,ds]=await Promise.all([
+    userCol('customerMasterPendingChunks').get(),
+    userCol('customerMasterReviewDecisions').get()
+  ]);
+  const entries=[];
+  for(const d of chunks.docs.map(d=>d.data()).filter(d=>String(d.version||'')===version).sort((a,b)=>a.index-b.index)){
+    if(Array.isArray(d.rows))entries.push(...d.rows);
+  }
+  if(entries.length!==Number(meta.count||0)){
+    throw new Error('거래처 검토 대기 파일이 일부 누락되었습니다. 기존 규칙은 유지하고 파일을 다시 업로드해 주세요.');
+  }
+  const decisions=new Map(ds.docs.map(d=>d.data()).filter(d=>String(d.version||'')===version).map(d=>[norm(d.key),d.decision]));
+  cloud.customerPending={meta,entries,decisions,diffs:customerMasterRuleDiffs(entries)};
+}
+async function stageCustomerMasterReview(entries,fileName){
+  const version=String(Date.now()),chunkSize=200;
+  for(let i=0;i<entries.length;i+=chunkSize*300){
+    const batch=db.batch();
+    for(let j=i;j<Math.min(entries.length,i+chunkSize*300);j+=chunkSize){
+      batch.set(userCol('customerMasterPendingChunks').doc(`${version}_${String(j/chunkSize).padStart(5,'0')}`),{
+        version,index:j/chunkSize,rows:entries.slice(j,j+chunkSize)
+      });
+    }
+    await batch.commit();
+  }
+  const meta={version,fileName,count:entries.length,sourceVersion:String(cloud.customerMasterMeta?.version||''),createdAtMs:Date.now()};
+  await userCol('settings').doc('customerMasterPending').set(meta,{merge:false});
+  cloud.customerPending={meta,entries,decisions:new Map(),diffs:customerMasterRuleDiffs(entries)};
+  // 실패하더라도 활성 버전은 최신 메타에 남아 있다. 과거 청크만 정리.
+  try{
+    const old=await userCol('customerMasterPendingChunks').get();
+    const drop=old.docs.filter(d=>String(d.data()?.version||'')!==version);
+    for(let i=0;i<drop.length;i+=350){const batch=db.batch();for(const d of drop.slice(i,i+350))batch.delete(d.ref);await batch.commit()}
+  }catch(e){console.warn('이전 거래처 검토 청크 정리 실패',e)}
+}
+async function clearCustomerMasterReview(){
+  // 메타를 먼저 없애면 다른 PC는 예전 검토 파일을 보지 않는다.
+  const version=String(cloud.customerPending?.meta?.version||'');
+  await userCol('settings').doc('customerMasterPending').delete();
+  cloud.customerPending=null;
+  renderPendingCustomerMasterReview();
+  if(!version)return;
+  try{
+    for(const name of ['customerMasterPendingChunks','customerMasterReviewDecisions']){
+      const snapshot=await userCol(name).get();
+      const drop=snapshot.docs.filter(d=>String(d.data()?.version||'')===version);
+      for(let i=0;i<drop.length;i+=350){const batch=db.batch();for(const d of drop.slice(i,i+350))batch.delete(d.ref);await batch.commit()}
+    }
+  }catch(e){console.warn('사용이 끝난 거래처 검토 데이터 청소 실패(운영 규칙에는 영향 없음)',e)}
+}
+function openCustomerPendingReview(){
+  applyWorkTab('rules',true);
+  const box=$('rulesCustomerUpdateReviewBox');
+  if(box){box.open=true;box.scrollIntoView?.({behavior:'smooth',block:'start'})}
+  renderPendingCustomerMasterReview();
+}
+
 async function loadCloudData(){
   cloud.ready=false;
   updateAuthUI();
@@ -79,6 +156,7 @@ async function loadCloudData(){
   cloud.customerAuditDecisions=new Map(cad.docs.map(d=>[d.id,d.data()]));
   cloud.vatRules=new Map(vs.docs.map(d=>[norm(d.data().customer),d.data().mode]));
   rebuildCloudMaps();
+  try{await loadCustomerPendingReview()}catch(e){console.error("거래처 변경 검토 대기자료 불러오기 실패",e);cloud.customerPending=null;showCustomerNotice("거래처 검토자료 불러오기 실패",[e.message||String(e)])}
   // 기존에 저장된 규칙 중 그룹명을 설정하지 않은 거래처는 서버에서도 정리한다.
   try{await pruneUngroupedCustomerAliases()}catch(e){console.error('그룹 미설정 거래처규칙 정리 실패',e);showCustomerNotice('거래처규칙 정리 확인', ['그룹 미설정 규칙의 서버 삭제가 완료되지 않았습니다. 다시 로그인하거나 거래처리스트 업데이트를 실행해 주세요.'])}
   renderRulesDashboard();
@@ -250,28 +328,103 @@ function customerMasterRuleDiffs(nextEntries){
   const order={'정보 변경':0,'목록에서 제외':1,'새 규칙':2};
   return diffs.sort((a,b)=>(order[a.category]||0)-(order[b.category]||0)||a.key.localeCompare(b.key,'ko'));
 }
-function confirmCustomerMasterUpdate(fileName,diffs){
-  if(!diffs.length)return Promise.resolve(true);
-  if(customerUpdatePreviewOpen)return Promise.resolve(false);
-  const modal=$('customerUpdatePreviewModal'),list=$('customerUpdatePreviewList'),summary=$('customerUpdatePreviewSummary');
-  if(!modal||!list||!summary)throw new Error('거래처 변경사항 확인창을 찾지 못했습니다. 규칙을 보호하기 위해 업데이트하지 않았습니다.');
-  const count={};for(const d of diffs)count[d.category]=(count[d.category]||0)+1;
-  summary.textContent=`${fileName} · 기존 규칙과 다른 거래처 ${diffs.length.toLocaleString()}건 (${Object.entries(count).map(([k,v])=>k+' '+v+'건').join(' · ')})`;
-  // 텍스트는 HTML로 실행하지 않고 특수문자를 이스케이프해 표시한다.
-  list.innerHTML=`<table class="customerUpdateReviewTable"><thead><tr><th>장끼명 / 변경항목</th><th>현재 저장된 정보</th><th>새 거래처리스트 정보</th></tr></thead><tbody>${diffs.slice(0,250).map(d=>`<tr><td><b>${esc(d.key)}</b><small>${esc(d.category)} · ${esc(d.reasons)}</small></td><td>${esc(d.oldText)}</td><td>${esc(d.newText)}</td></tr>`).join('')}</tbody></table>${diffs.length>250?`<p class="rulesHint">변경사항 ${diffs.length}건 중 250건만 표시합니다. 모든 변경사항은 승인 시 함께 적용됩니다.</p>`:''}`;
-  const apply=$('customerUpdatePreviewApply'),cancel=$('customerUpdatePreviewCancel');
-  const prior=document.activeElement;
-  customerUpdatePreviewOpen=true;modal.hidden=false;cancel.focus();
-  return new Promise(resolve=>{
-    const finish=ok=>{
-      customerUpdatePreviewOpen=false;modal.hidden=true;
-      apply.removeEventListener('click',yes);cancel.removeEventListener('click',no);document.removeEventListener('keydown',key);
-      prior?.focus?.();resolve(ok);
-    };
-    const yes=()=>finish(true),no=()=>finish(false),key=e=>{if(e.key==='Escape'){e.preventDefault();finish(false)}};
-    apply.addEventListener('click',yes);cancel.addEventListener('click',no);document.addEventListener('keydown',key);
-  });
+/* 변경사항: 규칙관리 검토함에서 한 건씩 '새 정보 적용' / '기존 유지' 결정한다. */
+let customerReviewSaving=false;
+function renderPendingCustomerMasterReview(){
+  const box=$('rulesCustomerUpdateReviewBox'),list=$('rulesCustomerUpdateReviewList'),sum=$('rulesCustomerUpdateReviewSummary');
+  if(!box||!list||!sum)return;
+  const p=cloud.customerPending,count=customerPendingCounts();
+  box.hidden=!p;
+  const badge=$('rulesCustomerReviewTabCount');
+  if(badge)badge.textContent=p?`검토 ${count.waiting.toLocaleString()}건`:'';
+  if(!p){list.innerHTML='';sum.textContent='';return}
+  const stale=p.meta.sourceVersion!==String(cloud.customerMasterMeta?.version||'');
+  sum.textContent=`${p.meta.fileName||'새 거래처리스트'} · 전체 ${count.total}건 · 미검토 ${count.waiting}건 · 새 정보 적용 선택 ${count.apply}건 · 기존 정보 유지 ${count.keep}건${stale?' · ⚠ 기준정보가 다른 기기에서 변경됨':''}`;
+  const f=$('rulesCustomerUpdateReviewFilter')?.value||'waiting',q=norm($('rulesCustomerUpdateReviewSearch')?.value).toLowerCase();
+  let rows=(p.diffs||[]).map(d=>({...d,choice:p.decisions?.get(d.key)||''}));
+  if(f!=='all')rows=rows.filter(d=>f==='waiting'?!d.choice:d.choice===f);
+  if(q)rows=rows.filter(d=>[d.key,d.category,d.reasons,d.oldText,d.newText].some(v=>String(v||'').toLowerCase().includes(q)));
+  const visible=rows.slice(0,250);
+  window._customerMasterReviewVisibleRows=visible;
+  list.innerHTML=visible.length?`<table class="customerUpdateReviewTable"><thead><tr><th>장끼거래처명 / 변경항목</th><th>기존 저장 정보</th><th>업로드한 새 정보</th><th>선택</th></tr></thead><tbody>${visible.map((d,i)=>`<tr><td><b>${esc(d.key)}</b><small>${esc(d.category)} · ${esc(d.reasons)}</small></td><td>${esc(d.oldText)}</td><td>${esc(d.newText)}</td><td><div class="ruleAuditActions">${d.choice?`<span class="ruleReviewDecision">${d.choice==='apply'?'새 정보 적용 선택':'기존 정보 유지 선택'}</span><button class="btn light" type="button" onclick="decideCustomerMasterReviewByIndex(${i},'clear')" ${customerReviewSaving?'disabled':''}>선택 취소</button>`:`<button class="btn" type="button" onclick="decideCustomerMasterReviewByIndex(${i},'apply')" ${customerReviewSaving?'disabled':''}>새 정보 적용</button><button class="btn light" type="button" onclick="decideCustomerMasterReviewByIndex(${i},'keep')" ${customerReviewSaving?'disabled':''}>기존 정보 유지</button>`}</div></td></tr>`).join('')}</tbody></table>`:'<div class="jobEmpty">이 조건의 검토 항목이 없습니다.</div>';
+  if(rows.length>250)list.innerHTML+=`<p class="rulesHint">전체 ${rows.length}건 중 250건만 표시합니다. 검색하면 나머지도 확인할 수 있습니다.</p>`;
+  const apply=$('rulesCustomerUpdateReviewCommit');if(apply){apply.disabled=customerReviewSaving||count.apply===0||stale;apply.textContent=`선택한 새 정보 ${count.apply}건 적용`}
+  const discard=$('rulesCustomerUpdateReviewDiscard');if(discard)discard.disabled=customerReviewSaving;
+  const note=$('rulesCustomerUpdateReviewMessage');
+  if(note)note.textContent=stale?'기준정보가 다른 PC에서 갱신됐어. 최신 자료를 불러오거나 거래처리스트를 다시 업로드한 뒤 검토해 줘.':count.apply?'새 정보 적용을 선택해도 아직 운영 거래처리스트는 변경되지 않아. 아래 적용 버튼을 눌러야 반영돼.':'선택한 결과는 Firebase에 저장돼. 기존 규칙과 거래처리스트는 아직 그대로야.';
 }
+function decideCustomerMasterReviewByIndex(index,decision){
+  const row=window._customerMasterReviewVisibleRows?.[Number(index)];
+  if(row)return decideCustomerMasterReview(row.key,decision);
+}
+async function decideCustomerMasterReview(key,decision){
+  const p=cloud.customerPending,keyNorm=norm(key);
+  if(!p||customerReviewSaving||!p.diffs.some(x=>x.key===keyNorm))return;
+  if(!['apply','keep','clear'].includes(decision))return;
+  customerReviewSaving=true;renderPendingCustomerMasterReview();
+  try{
+    const ref=userCol('customerMasterReviewDecisions').doc(safeId(keyNorm));
+    if(decision==='clear'){
+      await ref.delete();p.decisions.delete(keyNorm);
+    }else{
+      await ref.set({key:keyNorm,version:p.meta.version,decision,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:false});
+      p.decisions.set(keyNorm,decision);
+    }
+  }catch(e){showError(e)}finally{customerReviewSaving=false;renderPendingCustomerMasterReview()}
+}
+function buildReviewedCustomerMaster(oldEntries,newEntries,diffs,decisions){
+  const allChanged=new Set(diffs.map(d=>norm(d.key)));
+  const approved=new Set(diffs.filter(d=>decisions.get(d.key)==='apply').map(d=>norm(d.key)));
+  // 직접 장끼명 기준으로 승인한 행만 교체한다. 검토 중이거나 '기존 유지' 행은 구 데이터를 유지한다.
+  const retained=(oldEntries||[]).filter(c=>!approved.has(customerReviewKey(c)));
+  const additions=(newEntries||[]).filter(c=>!allChanged.has(customerReviewKey(c))||approved.has(customerReviewKey(c)));
+  return [...retained,...additions];
+}
+async function applyReviewedCustomerMaster(){
+  if(customerReviewSaving||customerImportActive)return;
+  const p=cloud.customerPending,count=customerPendingCounts();
+  if(!p||!count.apply)return;
+  if(p.meta.sourceVersion!==String(cloud.customerMasterMeta?.version||'')){
+    alert('기존 거래처리스트가 바뀌었어. 최신 목록을 불러온 다음 다시 검토해 줘.');return;
+  }
+  if(!confirm(`새 정보 적용으로 선택한 ${count.apply}건만 반영할까요?\n기존 정보 유지를 선택하거나 아직 검토하지 않은 항목은 그대로 보존합니다.`))return;
+  customerReviewSaving=true;customerImportActive=true;renderPendingCustomerMasterReview();
+  try{
+    const remotePending=await userCol('settings').doc('customerMasterPending').get();
+    if(String(remotePending.data()?.version||'')!==String(p.meta.version))throw new Error('다른 기기에서 검토 목록이 변경됐어. 다시 로그인해서 최신 검토 목록을 불러와 줘.');
+    const remote=await userCol('settings').doc('customerMaster').get();
+    if(String(remote.data()?.version||'')!==p.meta.sourceVersion)throw new Error('다른 기기에서 거래처 기준정보를 업데이트했어. 새 파일과 기존 규칙을 다시 비교해 줘.');
+    const approved=new Set(p.diffs.filter(d=>p.decisions.get(d.key)==='apply').map(d=>d.key));
+    const merged=buildReviewedCustomerMaster(cloud.customers,p.entries,p.diffs,p.decisions);
+    await commitCustomerMasterEntries(merged,p.meta.fileName,approved);
+    // 재검토 중인 항목을 보호하기 위해 재계산한 diff를 보존한다.
+    p.meta.sourceVersion=String(cloud.customerMasterMeta?.version||'');
+    await userCol('settings').doc('customerMasterPending').set({sourceVersion:p.meta.sourceVersion},{merge:true});
+    p.diffs=customerMasterRuleDiffs(p.entries);
+    // 적용이 끝난 선택은 다음 로그인에서 다시 승인한 항목으로 부활하지 않도록 정리한다.
+    for(const key of approved)p.decisions.delete(key);
+    try{
+      const keys=[...approved];
+      for(let i=0;i<keys.length;i+=350){const batch=db.batch();for(const key of keys.slice(i,i+350))batch.delete(userCol('customerMasterReviewDecisions').doc(safeId(key)));await batch.commit()}
+    }catch(e){console.warn('완료된 거래처 검토 선택 정리 실패',e)}
+    if(!p.diffs.length){await clearCustomerMasterReview()}else renderPendingCustomerMasterReview();
+    $('statusBox').innerHTML=`<p class="ok">✓ 선택한 ${approved.size}건만 거래처 기준정보에 반영했어. 나머지 검토 항목과 기존 규칙은 유지돼.</p>`;
+  }catch(e){showError(e)}finally{customerReviewSaving=false;customerImportActive=false;renderPendingCustomerMasterReview()}
+}
+async function discardCustomerMasterReview(){
+  if(customerReviewSaving||!cloud.customerPending)return;
+  if(!confirm('검토 중인 거래처 변경 목록을 삭제할까요?\n현재 운영 거래처리스트와 기존 규칙은 변경되지 않습니다.'))return;
+  customerReviewSaving=true;
+  try{await clearCustomerMasterReview();$('statusBox').innerHTML='<p>검토 대기 목록을 폐기했어. 기존 거래처와 규칙은 그대로야.</p>'}
+  catch(e){showError(e)}finally{customerReviewSaving=false;renderPendingCustomerMasterReview()}
+}
+function setupCustomerMasterReview(){
+  $('rulesCustomerUpdateReviewSearch')?.addEventListener('input',renderPendingCustomerMasterReview);
+  $('rulesCustomerUpdateReviewFilter')?.addEventListener('change',renderPendingCustomerMasterReview);
+  $('rulesCustomerUpdateReviewCommit')?.addEventListener('click',applyReviewedCustomerMaster);
+  $('rulesCustomerUpdateReviewDiscard')?.addEventListener('click',discardCustomerMasterReview);
+}
+
 async function importCustomers(){
   if(customerImportActive)return;
   customerImportActive=true;
@@ -279,14 +432,33 @@ async function importCustomers(){
     if(!selectedFiles.customer.length)throw new Error('최신 전체 거래처리스트 파일을 선택해 주세요.');
     if(!user)throw new Error('로그인이 필요합니다.');
     const file=selectedFiles.customer[selectedFiles.customer.length-1];
-    $('statusBox').innerHTML='<p>거래처 기준정보 업데이트 중...</p>';
+    $('statusBox').innerHTML='<p>거래처리스트 변경사항 비교 중...</p>';
     const entries=parseCustomerEntries(await readWb(file));
     if(!entries.length)throw new Error('거래처리스트에서 거래처를 찾지 못했습니다.');
     const diffs=customerMasterRuleDiffs(entries);
-    if(diffs.length&&!await confirmCustomerMasterUpdate(file.name,diffs)){
-      $('statusBox').innerHTML='<p>거래처 업데이트를 취소했어. 기존 규칙과 거래처리스트는 그대로 유지돼.</p>';
-      return;
+    if(diffs.length){
+      const existing=cloud.customerPending;
+      if(existing){
+        if(existing.meta.fileName===file.name&&JSON.stringify(existing.entries)===JSON.stringify(entries)){
+          $('statusBox').innerHTML='<p>✓ 이전에 저장한 거래처 변경 검토 목록을 열었어. 선택한 결과는 유지돼.</p>';
+          openCustomerPendingReview();return;
+        }
+        if(!confirm(`검토 중인 거래처리스트(${existing.meta.fileName})가 있어. 새 파일로 교체하면 이전 검토 선택이 초기화돼. 교체할까?`)){
+          $('statusBox').innerHTML='<p>기존 검토 목록과 저장한 규칙을 유지했어.</p>';return;
+        }
+      }
+      await stageCustomerMasterReview(entries,file.name);
+      $('statusBox').innerHTML=`<p class="ok">✓ ${diffs.length}건의 변경사항을 <b>규칙관리 → 거래처리스트 변경 검토</b>에 저장했어. 아직 기존 규칙은 바뀌지 않았어.</p>`;
+      openCustomerPendingReview();return;
     }
+    if(cloud.customerPending){
+      if(!confirm('기존에 저장한 검토 목록이 있어. 이번 파일에는 새 변경사항이 없어. 기존 검토 목록을 유지한 채 거래처리스트를 업데이트할까?'))return;
+    }
+    await commitCustomerMasterEntries(entries,file.name);
+  }catch(e){showError(e)}finally{customerImportActive=false}
+}
+async function commitCustomerMasterEntries(entries,fileName,allowedAliases=null){
+  // 원본 및 사용자규칙 수정은 명시적 승인 이후에만 실행한다.
     // 저장 전 기존 규칙의 현재 코드와 적용일을 기록한다.
     const before=new Map();
     const oldNames=new Set([...(cloud.customerMaps?.jangki?.keys?.()||[]),...(cloud.customerAliases?.keys?.()||[])]);
@@ -296,12 +468,13 @@ async function importCustomers(){
       if(alias?.disabled)continue;
       before.set(key,{result:resolveCustomerAtDate(cloud.customerMaps,key),alias});
     }
-    await saveCustomerMasterToFirebase(entries,file.name);
+    await saveCustomerMasterToFirebase(entries,fileName);
     cloud.customers=entries;
     rebuildCustomerMapsFromEntries(entries);
     const removedRules=await pruneUngroupedCustomerAliases();
     const changed=[],warnings=[],salesWarnings=[],updates=[];
     for(const [key,old] of before){
+      if(allowedAliases&&!allowedAliases.has(key))continue;
       if(!customerGroupMatches(key))continue; // 삭제한 무그룹 규칙을 다시 생성하지 않는다.
       const current=resolveCustomerAtDate(cloud.customerMaps,key);
       if(!current.ok){
@@ -375,10 +548,9 @@ async function importCustomers(){
     }
     renderCustomerRulesAfterSave();
     updateMasterStats();
-    $('statusBox').innerHTML=`<p class="ok">✓ 거래처 기준정보 ${entries.length.toLocaleString()}개를 <b>${esc(file.name)}</b> 기준으로 업데이트했습니다. · 그룹 미설정 규칙 삭제 ${removedRules}건 · 코드 변경 ${changed.length}건 · 확인 필요 ${warnings.length+salesWarnings.length}건</p>`;
+    $('statusBox').innerHTML=`<p class="ok">✓ 거래처 기준정보 ${entries.length.toLocaleString()}개를 <b>${esc(fileName)}</b> 기준으로 업데이트했습니다. · 그룹 미설정 규칙 삭제 ${removedRules}건 · 코드 변경 ${changed.length}건 · 확인 필요 ${warnings.length+salesWarnings.length}건</p>`;
     // 변경 내용은 업데이트 승인 전에 한 번만 보여준다. 장끼 파일에만 있는 불일치는 별도 통지한다.
     if(salesWarnings.length)showCustomerNotice('매출변환 시 확인할 사항',salesWarnings.map(x=>'확인 필요: '+x));
-  }catch(e){showError(e)}finally{customerImportActive=false}
 }
 
 async function buildRuntimeCustomerMaps(){

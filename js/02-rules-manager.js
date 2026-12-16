@@ -496,6 +496,7 @@ function renderRulesDashboard(){
   const rows=customerRuleRows();
   renderRulesSummary(rows);
   renderCustomerRules(rows);renderItemRules();renderVatRules();renderShinsangRules();
+  renderPendingCustomerMasterReview();
   if($('rulesCustomerAuditBox')?.open)renderCustomerMatchAudit(rows);
 }
 function setRuleStatus(id,msg,kind=''){const el=$(id);if(!el)return;el.className='ruleStatus '+kind;el.innerHTML=msg}
@@ -554,6 +555,7 @@ window.editShinsangRule=function(key){const r=shinsangDepositAliases.get(key);$(
 window.deleteShinsangRule=async function(key){try{if(!user)throw new Error('로그인이 필요합니다.');if(!confirm(`${shinsangDepositAliases.get(key)?.description||key} 영구매칭을 삭제할까요?`))return;await userCol('shinsangDepositAliases').doc(safeId(key)).delete();shinsangDepositAliases.delete(key);renderRulesDashboard()}catch(e){alert(e.message||e)}}
 function downloadAllRulesExcel(){try{const wb=XLSX.utils.book_new();const c=customerRuleRows(),i=itemRuleRows(),v=vatRuleRows(),sh=[...(shinsangDepositAliases||new Map()).values()];XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['장끼거래처명','연결 거래처코드','이카운트 거래처명','이카운트 장끼거래처명','출처','설명'],...c.map(r=>[r.key,r.code,r.name,r.jangki,r.source,r.note])]),'거래처규칙');XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['원본/장끼 품목명','연결 품목코드','이카운트 품목명','출처','설명'],...i.map(r=>[r.key,r.code,r.name,r.source,r.note])]),'품목규칙');XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['거래처/적용대상','거래처코드','적용값','출처','설명'],...v.map(r=>[r.key,r.code,r.mode?vatModeText(r.mode):'자동적용 안 함',r.source,r.note])]),'VAT규칙');XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['입금 기재내용','매칭키','거래처코드','거래처명','장끼거래처명'],...sh.map(r=>[r.description||r.aliasKey,r.aliasKey,r.code,r.name,r.jangkiName||''])]),'신상마켓입금매칭');XLSX.writeFile(wb,`매출자동화_전체규칙_${new Date().toISOString().slice(0,10).replace(/-/g,'')}.xlsx`)}catch(e){alert(e.message||e)}}
 function setupRuleManager(){
+  setupCustomerMasterReview();
   let auditInputTimer=null;
   $('rulesCustomerAuditSearch')?.addEventListener('input',()=>{customerAuditSelectedPairs.clear();clearTimeout(auditInputTimer);auditInputTimer=setTimeout(renderCustomerMatchAudit,120)});
   $('rulesCustomerAuditFilter')?.addEventListener('change',()=>{customerAuditSelectedPairs.clear();renderCustomerMatchAudit()});

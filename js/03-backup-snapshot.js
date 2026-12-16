@@ -6,6 +6,8 @@
 const OPERATIONAL_BACKUP_COLLECTIONS=[
   'settings',
   'customerMasterChunks',
+  'customerMasterPendingChunks',
+  'customerMasterReviewDecisions',
   'items',
   'itemAliases',
   'customerAliases',
@@ -55,8 +57,8 @@ const OPERATIONAL_BACKUP_CATEGORIES=[
     'arHistoryChunks','arWeeks','arWeekChunks','arWeekActions','arCustomerSettings'
    ],settings:['arHistoryMeta','arTablePresets','arRetentionV484'],localKeys:['autoecount-ay-ar-last-week-v1','autoecount-ay-ar-filter-v1']},
   {id:'rules',label:'규칙관리',collections:[
-    'customerMasterChunks','items','itemAliases','customerAliases','customerAuditDecisions','vatRules','shinsangDepositAliases'
-   ],settings:['customerMaster'],localKeys:[]},
+    'customerMasterChunks','customerMasterPendingChunks','customerMasterReviewDecisions','items','itemAliases','customerAliases','customerAuditDecisions','vatRules','shinsangDepositAliases'
+   ],settings:['customerMaster','customerMasterPending'],localKeys:[]},
   {id:'activity',label:'작업기록',collections:['activityLogs'],settings:[],localKeys:[]}
 ];
 function operationalBackupScope(categoryIds=null){
