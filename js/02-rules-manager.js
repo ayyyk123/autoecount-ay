@@ -75,24 +75,23 @@ function requireCustomerRuleGroup(alias,target){
     throw new Error('거래처계층그룹명이 설정된 이카운트 거래처만 거래처규칙을 저장할 수 있습니다. 거래처리스트에서 그룹명을 설정하고 다시 업데이트해 주세요.');
   }
 }
+/* v5.0 (B): 로그인·거래처리스트 업데이트 때 사용자가 저장한 거래처규칙을 서버에서 자동 삭제하지 않는다.
+   v4.90~v4.98의 정리(prune)는 explicitUserMatch 표식이 없는 옛 수동매칭 규칙과
+   사용자가 일부러 삭제한 '자동연결 제외'(disabled) 규칙까지 지워 버려,
+   매칭해 둔 거래처가 다시 미매칭으로 돌아가거나 지운 규칙이 되살아났다.
+   지금은 아무 문서도 지우지 않는다(Firestore 경로·구조는 그대로, 삭제 0건 고정). */
 async function pruneUngroupedCustomerAliases(){
+  return 0;
+}
+/* 화면 표시용: 지금도 그룹명 없이 남아 있는 규칙 수(지우지는 않는다). */
+function ungroupedCustomerAliasCount(){
   if(!user||!hasCustomerRuleGroupMaster())return 0;
-  // 신규 거래처는 아직 그룹명이 없는 경우가 많다. 사람이 직접 지정한 매칭은
-  // 자동 생성 규칙과 달리 지우면 다음 로그인 때 매출변환이 다시 막힌다.
-  // v4.98 이후 직접 지정한 매칭은 수동확정 표식으로 보관한다.
-  const targets=[...cloud.customerAliases].filter(([key,r])=>!customerGroupMatches(key)&&r?.explicitUserMatch!==true);
-  if(!targets.length)return 0;
-  const ids=targets.map(([key])=>key);
-  // Firebase에 저장된 사용자규칙과 자동연결 제외 기록을 같은 기준으로 정리한다.
-  // 모든 배치 저장 성공 전에 메모리에서 먼저 지우지 않는다.
-  for(let i=0;i<ids.length;i+=300){
-    const batch=db.batch();
-    for(const key of ids.slice(i,i+300))batch.delete(userCol('customerAliases').doc(safeId(key)));
-    await batch.commit();
-    for(const key of ids.slice(i,i+300))cloud.customerAliases.delete(key);
+  let n=0;
+  for(const [key,r] of cloud.customerAliases||new Map()){
+    if(customerGroupMatches(key)||r?.explicitUserMatch===true)continue;
+    n++;
   }
-  customerAuditCachedIssues=null;
-  return ids.length;
+  return n;
 }
 function isShinsangMarketAuditCustomer(r){
   const shinsang=v=>/^신상마켓(?:$|[-_(/\s])/i.test(norm(v))||/^신마[-_]/i.test(norm(v));
@@ -127,10 +126,11 @@ function customerRuleRows(){
     const history=preview.periods.filter(x=>x.applied).length+(custom?.history?.length||0);
     const manualWithoutGroup=custom?.explicitUserMatch===true&&!customerGroupMatches(key);
     let note=manualWithoutGroup?'신규 거래처 직접 매칭 · 그룹명 미설정(기존 연결 유지)':custom?'사용자 저장 규칙 · 최신 적용일 연동':'거래처리스트의 장끼명 기준 자동연결';
-    if(resolved?.type==='ambiguous')note='⚠ 같은 날짜에 여러 거래처코드 적용 · 연결 확인 필요';
+    if(resolved?.type==='ambiguous')note=resolved.nameConflict?`⚠ 같은 이름의 다른 거래처 ${resolved.values?.length||2}곳(코드 ${(resolved.values||[]).join(' / ')}) · 둘 중 어느 곳인지 확인 필요`:'⚠ 같은 날짜에 여러 거래처코드 적용 · 연결 확인 필요';
     else if(resolved?.type==='jangkiMismatch')note='⚠ 이카운트 장끼명 불일치 · 연결 확인 필요';
     else if(!resolved?.ok)note='⚠ 해당 날짜에 적용 가능한 거래처코드 없음';
     else if(resolved.warning)note='⚠ '+resolved.warning;
+    else if(preview.conflictCodes?.length>1)note+=` · ⚠ 이름이 겹치는 거래처 ${preview.conflictCodes.length}곳(코드 ${preview.conflictCodes.join(' / ')}) · 적용일로 구분`;
     if(history)note+=` · 적용일/이력 ${history}건`;
     if(custom?.sharedCodeApproved)note+=' · 동일 코드 개별 장끼명 승인';
     rows.push({key,source:custom?'user':resolved?.ok?'base':'ambiguous',code:resolved?.ok?norm(resolved.value):(resolved?.values||[]).join(', '),name:target?.name||custom?.targetName||'',jangki:target?.jangkiName||custom?.targetJangkiName||'',note,historyCount:history});
@@ -446,17 +446,64 @@ function itemRuleRows(){
   return rows.sort((a,b)=>a.key.localeCompare(b.key,'ko'));
 }
 function vatRuleRows(){
-  const keys=new Set([...Object.keys(LEARNED_VAT_RULES),...[...(cloud.vatRules?.keys?.()||[])].filter(k=>k!=='__shinsang_default__')]),rows=[];
-  for(const key of keys){
-    const custom=cloud.vatRules.has(key)?cloud.vatRules.get(key):undefined;
+  // v5.0 (D): 거래처당 한 줄, 키는 장끼명. 옛 이카운트명·코드 키로 남은 규칙은 같은 거래처 한 줄로 합쳐 보여준다.
+  const groups=new Map();
+  const addKey=key=>{
+    const k=norm(key);if(!k||k==='__shinsang_default__')return;
+    const canonical=vatRuleCanonicalKey(k)||k;
+    if(!groups.has(canonical))groups.set(canonical,new Set());
+    groups.get(canonical).add(k);
+  };
+  for(const key of Object.keys(LEARNED_VAT_RULES))addKey(key);
+  for(const key of cloud.vatRules?.keys?.()||[])addKey(key);
+  const rows=[];
+  for(const [key,keys] of groups){
     const c=ruleFindCustomer(key);
-    if(custom!==undefined){rows.push({key,code:c?.code||'',mode:custom==='none'?null:custom,source:custom==='none'?'blocked':'user',note:custom==='none'?'자동 VAT 적용 제외':'Firebase 저장규칙'});}
-    else rows.push({key,code:c?.code||'',mode:LEARNED_VAT_RULES[key],source:'builtin',note:'기존 학습규칙'});
+    const info=getVatRuleInfo(key);
+    const userKeys=[...keys].filter(k=>cloud.vatRules?.has?.(k));
+    // 한 거래처에 장끼명 키와 옛 키가 함께 남아 있으면 정리 대상으로 알린다.
+    const legacyKeys=userKeys.filter(k=>k!==key);
+    const source=info.blocked?'blocked':userKeys.length?'user':'builtin';
+    let note=userKeys.length?'Firebase 저장규칙':info.source==='기존 학습규칙'?'기존 학습규칙':'거래처리스트 장끼명 기준';
+    if(legacyKeys.length)note+=` · 옛 키(${legacyKeys.join(', ')}) 규칙 있음 · 저장하거나 ‘옛 키 정리’를 누르면 한 줄로 정리`;
+    rows.push({key,code:c?.code||'',mode:info.mode,source,note});
   }
   const sh=cloud.vatRules.has('__shinsang_default__')?cloud.vatRules.get('__shinsang_default__'):'separate';
   rows.push({key:'신상마켓-*',code:'',mode:sh==='none'?null:sh,source:cloud.vatRules.has('__shinsang_default__')?(sh==='none'?'blocked':'user'):'builtin',note:cloud.vatRules.has('__shinsang_default__')?'Firebase 신상마켓 기본규칙':'신상마켓 거래처 공통 기본규칙'});
   return rows.sort((a,b)=>a.key.localeCompare(b.key,'ko'));
 }
+/* v5.0 (D): 이미 저장된 옛 이카운트명·코드 키 VAT 규칙을 장끼명 한 줄로 정리한다(사용자가 직접 실행). */
+window.cleanupLegacyVatRules=async function(){
+  try{
+    if(!user)throw new Error('로그인이 필요합니다.');
+    const plan=[];
+    for(const r of vatRuleRows()){
+      if(r.key==='신상마켓-*')continue;
+      const {canonical,keys}=vatRuleRelatedKeys(r.key);
+      const legacy=keys.filter(k=>k!==canonical&&cloud.vatRules?.has?.(k));
+      if(!legacy.length)continue;
+      plan.push({key:canonical||r.key,legacy,mode:r.mode});
+    }
+    if(!plan.length){setRuleStatus('rulesVatStatus','✓ 정리할 옛 키 중복 VAT 규칙이 없습니다.','ok');return;}
+    const total=plan.reduce((n,p)=>n+p.legacy.length,0);
+    const detail=plan.slice(0,12).map(p=>`${p.key} ← 옛 키 ${p.legacy.join(', ')}`).join('\n');
+    if(!confirm(`옛 이카운트명·코드 키로 남은 VAT 규칙 ${total}개를 장끼명 한 줄로 정리할까요?\n\n${detail}${plan.length>12?`\n외 ${plan.length-12}건`:''}\n\n지금 적용 중인 값은 장끼명 규칙으로 옮기고, 옛 키 문서만 지웁니다.`))return;
+    let removed=0;
+    for(const p of plan){
+      if(!cloud.vatRules?.has?.(p.key)){
+        const mode=p.mode||'none';
+        await userCol('vatRules').doc(safeId(p.key)).set({customer:p.key,mode,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
+        cloud.vatRules.set(p.key,mode);
+      }
+      for(const k of p.legacy){
+        await userCol('vatRules').doc(safeId(k)).delete();
+        cloud.vatRules.delete(k);removed++;
+      }
+    }
+    setRuleStatus('rulesVatStatus',`✓ 옛 키 VAT 규칙 ${removed}개를 장끼명 기준으로 정리했습니다.`,'ok');
+    renderRulesDashboard();
+  }catch(e){setRuleStatus('rulesVatStatus',esc(e.message||e),'bad')}
+};
 function filterRuleRows(rows,q,filter){q=norm(q).toLowerCase();return rows.filter(r=>(filter==='blocked'?r.source==='blocked':r.source!=='blocked'&&(!filter||filter==='all'||r.source===filter))&&(!q||Object.values(r).some(v=>String(v??'').toLowerCase().includes(q))))}
 function rulePager(rows,page,per){const pages=Math.max(1,Math.ceil(rows.length/per));page=Math.min(Math.max(1,page),pages);return {page,pages,rows:rows.slice((page-1)*per,page*per)}}
 function renderRulesSummary(preloaded){
@@ -534,7 +581,23 @@ async function saveCustomerRuleFromManager(){try{
   renderCustomerRulesAfterSave();
 }catch(e){setRuleStatus('rulesCustomerStatus',esc(e.message||e),'bad')}}
 async function saveItemRuleFromManager(){try{if(!user)throw new Error('로그인 후 저장해 주세요.');const alias=norm($('rulesItemAlias').value),q=norm($('rulesItemTarget').value);if(!alias||!q)throw new Error('원본 품목명과 연결할 품목을 모두 입력해 주세요.');const t=ruleFindItem(q),code=t?.code||q,data={alias,itemCode:code,itemName:t?.name||'(수동 지정 코드)',manualCode:!t,disabled:false,source:'rulesManager',updatedAt:firebase.firestore.FieldValue.serverTimestamp()};await userCol('itemAliases').doc(safeId(alias)).set(data,{merge:false});cloud.aliases.set(alias,{...data,updatedAt:null});setRuleStatus('rulesItemStatus',`✓ <b>${esc(alias)}</b> → <b>${esc(code)} ${esc(t?.name||'')}</b> 저장완료`,'ok');updateMasterStats();renderRulesDashboard()}catch(e){setRuleStatus('rulesItemStatus',esc(e.message||e),'bad')}}
-async function saveVatRuleFromManager(){try{if(!user)throw new Error('로그인 후 저장해 주세요.');const q=norm($('rulesVatCustomer').value),mode=$('rulesVatMode').value;if(!q)throw new Error('거래처를 입력해 주세요.');let key=q,data;if(q==='신상마켓-*'){key='__shinsang_default__';data={customer:key,name:'신상마켓-*',mode,updatedAt:firebase.firestore.FieldValue.serverTimestamp()}}else{const t=ruleFindCustomer(q);key=norm(t?.jangkiName)||norm(t?.name)||q;data={customer:key,code:t?.code||'',name:t?.name||q,jangkiName:t?.jangkiName||'',mode,updatedAt:firebase.firestore.FieldValue.serverTimestamp()}}await userCol('vatRules').doc(safeId(key)).set(data,{merge:true});cloud.vatRules.set(key,mode);setRuleStatus('rulesVatStatus',`✓ <b>${esc(q)}</b> · ${esc(vatModeText(mode))} 저장완료`,'ok');renderRulesDashboard()}catch(e){setRuleStatus('rulesVatStatus',esc(e.message||e),'bad')}}
+async function saveVatRuleFromManager(){try{
+  if(!user)throw new Error('로그인 후 저장해 주세요.');
+  const q=norm($('rulesVatCustomer').value),mode=$('rulesVatMode').value;
+  if(!q)throw new Error('거래처를 입력해 주세요.');
+  // v5.0 (D): 저장 키는 항상 장끼명 하나. 옛 이카운트명·코드 키 규칙은 같은 거래처 줄로 정리된다.
+  let msg;
+  if(q==='신상마켓-*'){
+    const saved=await saveVatRuleForCustomer(q,mode,{name:'신상마켓-*'});
+    msg=`✓ <b>${esc(q)}</b> · ${esc(vatModeText(mode))} 저장완료`;
+  }else{
+    const t=ruleFindCustomer(q);
+    const saved=await saveVatRuleForCustomer(q,mode,{code:t?.code||'',name:t?.name||q,jangkiName:t?.jangkiName||''});
+    msg=`✓ <b>${esc(q)}</b> · ${esc(vatModeText(mode))} 저장완료 · 장끼명 <b>${esc(saved.key)}</b>${saved.removed.length?` (옛 키 ${saved.removed.length}건 정리)`:''}`;
+  }
+  setRuleStatus('rulesVatStatus',msg,'ok');
+  renderRulesDashboard();
+}catch(e){setRuleStatus('rulesVatStatus',esc(e.message||e),'bad')}}
 async function saveShinsangRuleFromManager(){try{if(!user)throw new Error('로그인 후 저장해 주세요.');const raw=norm($('rulesShinsangAlias').value),q=norm($('rulesShinsangTarget').value);if(!raw||!q)throw new Error('입금 기재내용과 연결할 거래처를 모두 입력해 주세요.');const t=ruleFindCustomer(q);if(!t)throw new Error('거래처 기준정보에서 연결할 거래처를 찾지 못했습니다.');const aliasKey=shinsangCompact(raw),data={aliasKey,description:raw,code:t.code||'',name:t.name||'',updatedAt:firebase.firestore.FieldValue.serverTimestamp()};await userCol('shinsangDepositAliases').doc(safeId(aliasKey)).set(data,{merge:false});shinsangDepositAliases.set(aliasKey,{...data,updatedAt:null});setRuleStatus('rulesShinsangStatus',`✓ <b>${esc(raw)}</b> → <b>${esc(t.code)} ${esc(t.name)}</b> 저장완료`,'ok');renderRulesDashboard()}catch(e){setRuleStatus('rulesShinsangStatus',esc(e.message||e),'bad')}}
 window.editCustomerRule=function(key){const r=customerRuleRows().find(x=>x.key===key);$('rulesCustomerAlias').value=key;$('rulesCustomerTarget').value=r?.code||'';$('rulesCustomerAlias').focus()}
 window.deleteCustomerRule=async function(key,source){try{
@@ -557,8 +620,19 @@ window.editItemRule=function(key){const r=itemRuleRows().find(x=>x.key===key);$(
 window.deleteItemRule=async function(key,source){try{if(!user)throw new Error('로그인이 필요합니다.');if(source==='user'){if(!confirm(`${key} 사용자 품목규칙을 삭제할까요?\n기준정보 자동연결이 있으면 그 규칙으로 돌아갑니다.`))return;await userCol('itemAliases').doc(safeId(key)).delete();cloud.aliases.delete(key)}else{if(!confirm(`${key} 기준정보 자동연결을 사용하지 않도록 제외할까요?`))return;const data={alias:key,disabled:true,source:'rulesManagerBlock',updatedAt:firebase.firestore.FieldValue.serverTimestamp()};await userCol('itemAliases').doc(safeId(key)).set(data,{merge:false});cloud.aliases.set(key,{...data,updatedAt:null})}updateMasterStats();renderRulesDashboard()}catch(e){alert(e.message||e)}}
 window.restoreItemRule=async function(key){try{await userCol('itemAliases').doc(safeId(key)).delete();cloud.aliases.delete(key);updateMasterStats();renderRulesDashboard()}catch(e){alert(e.message||e)}}
 window.editVatRule=function(key){$('rulesVatCustomer').value=key;const r=vatRuleRows().find(x=>x.key===key);if(r?.mode)$('rulesVatMode').value=r.mode;$('rulesVatCustomer').focus()}
-window.deleteVatRule=async function(key,source){try{if(!user)throw new Error('로그인이 필요합니다.');const docKey=key==='신상마켓-*'?'__shinsang_default__':key;if(source==='user'){if(!confirm(`${key} 사용자 VAT 규칙을 삭제할까요?\n기존 학습/기본규칙이 있으면 그 값으로 돌아갑니다.`))return;await userCol('vatRules').doc(safeId(docKey)).delete();cloud.vatRules.delete(docKey)}else{if(!confirm(`${key} VAT 자동적용을 제외할까요?\n다음 변환부터 필요하면 검수 대상으로 올라옵니다.`))return;await userCol('vatRules').doc(safeId(docKey)).set({customer:docKey,name:key,mode:'none',updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});cloud.vatRules.set(docKey,'none')}renderRulesDashboard()}catch(e){alert(e.message||e)}}
-window.restoreVatRule=async function(key){try{const docKey=key==='신상마켓-*'?'__shinsang_default__':key;await userCol('vatRules').doc(safeId(docKey)).delete();cloud.vatRules.delete(docKey);renderRulesDashboard()}catch(e){alert(e.message||e)}}
+window.deleteVatRule=async function(key,source){try{
+  if(!user)throw new Error('로그인이 필요합니다.');
+  if(source==='user'){
+    if(!confirm(`${key} 사용자 VAT 규칙을 삭제할까요?\n같은 거래처에 옛 이카운트명·코드 키로 남은 규칙도 함께 지웁니다.\n기존 학습/기본규칙이 있으면 그 값으로 돌아갑니다.`))return;
+    const removed=await deleteVatRuleForCustomer(key);
+    setRuleStatus('rulesVatStatus',`✓ <b>${esc(key)}</b> VAT 규칙을 삭제했습니다.${removed.length>1?` (옛 키 ${removed.length-1}건 포함)`:''}`,'ok');
+  }else{
+    if(!confirm(`${key} VAT 자동적용을 제외할까요?\n다음 변환부터 필요하면 검수 대상으로 올라옵니다.`))return;
+    await saveVatRuleForCustomer(key,'none');
+  }
+  renderRulesDashboard();
+}catch(e){alert(e.message||e)}}
+window.restoreVatRule=async function(key){try{await deleteVatRuleForCustomer(key);renderRulesDashboard()}catch(e){alert(e.message||e)}}
 window.editShinsangRule=function(key){const r=shinsangDepositAliases.get(key);$('rulesShinsangAlias').value=r?.description||key;$('rulesShinsangTarget').value=r?.code||'';$('rulesShinsangAlias').focus()}
 window.deleteShinsangRule=async function(key){try{if(!user)throw new Error('로그인이 필요합니다.');if(!confirm(`${shinsangDepositAliases.get(key)?.description||key} 영구매칭을 삭제할까요?`))return;await userCol('shinsangDepositAliases').doc(safeId(key)).delete();shinsangDepositAliases.delete(key);renderRulesDashboard()}catch(e){alert(e.message||e)}}
 function downloadAllRulesExcel(){try{const wb=XLSX.utils.book_new();const c=customerRuleRows(),i=itemRuleRows(),v=vatRuleRows(),sh=[...(shinsangDepositAliases||new Map()).values()];XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['장끼거래처명','연결 거래처코드','이카운트 거래처명','이카운트 장끼거래처명','출처','설명'],...c.map(r=>[r.key,r.code,r.name,r.jangki,r.source,r.note])]),'거래처규칙');XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['원본/장끼 품목명','연결 품목코드','이카운트 품목명','출처','설명'],...i.map(r=>[r.key,r.code,r.name,r.source,r.note])]),'품목규칙');XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['거래처/적용대상','거래처코드','적용값','출처','설명'],...v.map(r=>[r.key,r.code,r.mode?vatModeText(r.mode):'자동적용 안 함',r.source,r.note])]),'VAT규칙');XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([['입금 기재내용','매칭키','거래처코드','거래처명','장끼거래처명'],...sh.map(r=>[r.description||r.aliasKey,r.aliasKey,r.code,r.name,r.jangkiName||''])]),'신상마켓입금매칭');XLSX.writeFile(wb,`매출자동화_전체규칙_${new Date().toISOString().slice(0,10).replace(/-/g,'')}.xlsx`)}catch(e){alert(e.message||e)}}
@@ -578,6 +652,7 @@ function setupRuleManager(){
   $('rulesCustomerSearch')?.addEventListener('input',()=>{ruleManagerState.customerPage=1;renderCustomerRules()});$('rulesCustomerFilter')?.addEventListener('change',()=>{ruleManagerState.customerPage=1;renderCustomerRules()});$('rulesCustomerPrev')?.addEventListener('click',()=>{ruleManagerState.customerPage--;renderCustomerRules()});$('rulesCustomerNext')?.addEventListener('click',()=>{ruleManagerState.customerPage++;renderCustomerRules()});
   $('rulesItemSearch')?.addEventListener('input',()=>{ruleManagerState.itemPage=1;renderItemRules()});$('rulesItemFilter')?.addEventListener('change',()=>{ruleManagerState.itemPage=1;renderItemRules()});$('rulesItemPrev')?.addEventListener('click',()=>{ruleManagerState.itemPage--;renderItemRules()});$('rulesItemNext')?.addEventListener('click',()=>{ruleManagerState.itemPage++;renderItemRules()});
   $('rulesVatSearch')?.addEventListener('input',renderVatRules);$('rulesVatFilter')?.addEventListener('change',renderVatRules);$('rulesShinsangSearch')?.addEventListener('input',renderShinsangRules);
+  $('rulesVatCleanup')?.addEventListener('click',window.cleanupLegacyVatRules);
   renderRulesDashboard();
 }
 

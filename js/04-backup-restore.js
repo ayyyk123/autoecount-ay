@@ -28,45 +28,53 @@ async function downloadOperationalBackup(reason='백업 데이터 다운로드',
   const arHistoryInfo=scope.collections.includes('arHistoryChunks')?await backupActiveArHistoryInfo():null;
   if(arHistoryInfo){manifest.metrics.arHistory={version:arHistoryInfo.version,expectedRows:arHistoryInfo.expectedRows,archivedRows:0,activeOnly:true}}
   let partTotal=0;
-  // JSON 조각 단위로 저장하여 거대한 문자열/메모리 사용을 피합니다.
-  async function addPart(name,rows,partIndex){
-    if(!rows.length)return;
-    const json=JSON.stringify(rows),file=`collections/${name}/part_${String(partIndex).padStart(5,'0')}.json`;
-    const sha256=await sha256Text(json);
-    // JSZip에 큰 JS 문자열을 계속 보관하지 않고 Blob을 전달해 힙 점유를 완화합니다.
-    zip.file(file,new Blob([json],{type:'application/json'}),{binary:false,compression:'DEFLATE'});
-    manifest.parts.push({collection:name,file,count:rows.length,sha256});
-    manifest.collections[name].push(file);
-    manifest.counts[name]+=rows.length;
-    manifest.metrics.collections[name].bytes+=new TextEncoder().encode(json).byteLength;
-    partTotal++;
-  }
-  for(let i=0;i<scope.collections.length;i++){
-    backupThrowIfCanceled();
-    const name=scope.collections[i];
-    setDataSafetyStatus(`${scopeText} 백업 읽는 중… ${i+1}/${scope.collections.length} · ${name} 시작 · 서버 데이터 읽기 전용`);
-    await backupYieldToBrowser();
-    const stat={documents:0,bytes:0,readMs:0,pages:0};
-    manifest.metrics.collections[name]=stat;
+  // v5.0: 컬렉션 조회를 제한된 동시성으로 병렬 실행한다(모든 조회는 읽기 전용).
+  // 컬렉션 안의 페이지 조회는 순서 보장을 위해 그대로 순차로 이어가고,
+  // 조각/카운트는 순차 백업과 똑같은 순서로 아래에서 조립한다.
+  for(const name of scope.collections){
     manifest.collections[name]=[];manifest.counts[name]=0;
+    manifest.metrics.collections[name]={documents:0,bytes:0,readMs:0,pages:0};
+  }
+  let workerError=null,finishedCollections=0;
+  const readOneCollection=async name=>{
+    backupThrowIfCanceled();
+    const stat=manifest.metrics.collections[name],parts=[];
+    let partIndex=0,documents=0,archivedRows=0;
+    // JSON 조각 단위로 저장하여 거대한 문자열/메모리 사용을 피합니다.
+    const addPart=async rows=>{
+      if(!rows.length)return;
+      const json=JSON.stringify(rows),file=`collections/${name}/part_${String(partIndex).padStart(5,'0')}.json`;
+      const sha256=await sha256Text(json);
+      // JSZip에 큰 JS 문자열을 계속 보관하지 않고 Blob을 전달해 힙 점유를 완화합니다.
+      // v5.0: Blob을 넘길 때는 binary:true 여야 한다. binary:false는 '문자열'로 읽어
+      //        ZIP 압축 중 e.charCodeAt 오류로 멈춘다(백업이 끝나지 않던 원인).
+      zip.file(file,new Blob([json],{type:'application/json'}),{binary:true,compression:'DEFLATE'});
+      parts.push({file,count:rows.length,sha256});
+      documents+=rows.length;
+      stat.bytes+=new TextEncoder().encode(json).byteLength;
+      partIndex++;
+    };
+    const report=detail=>setDataSafetyStatus(`${scopeText} 백업 읽는 중… 완료 ${finishedCollections}/${scope.collections.length} · ${detail} · 서버 데이터 읽기 전용`);
     if(name==='settings'&&!scope.full){
       // 선택 백업 시 공동 settings의 다른 메뉴 설정은 읽지 않습니다.
       const ids=[...scope.settingsIds];
-      let rows=[],partIndex=0;
+      let rows=[];
       for(const id of ids){
+        if(workerError)return {name,parts,archivedRows};
         const t0=performance.now(),snap=await userCol('settings').doc(id).get();
         stat.readMs+=performance.now()-t0;stat.pages++;
         if(snap.exists)rows.push({id:snap.id,data:backupSerializeValue(snap.data()||{})});
-        if(rows.length>=OPERATIONAL_BACKUP_PAGE_DOCS){await addPart(name,rows,partIndex++);rows=[]}
-        setDataSafetyStatus(`${scopeText} 백업 읽는 중… ${i+1}/${scope.collections.length} · ${name} ${manifest.counts[name].toLocaleString()}건 · ${backupByteText(stat.bytes)} · ${stat.pages}회 조회`);
+        if(rows.length>=OPERATIONAL_BACKUP_PAGE_DOCS){await addPart(rows);rows=[]}
+        report(`${name} ${documents.toLocaleString()}건 · ${backupByteText(stat.bytes)} · ${stat.pages}회 조회`);
         backupThrowIfCanceled();
         await backupYieldToBrowser();
       }
-      if(rows.length)await addPart(name,rows,partIndex);
+      if(rows.length)await addPart(rows);
     }else{
-      let partIndex=0,lastDoc=null;
+      let lastDoc=null;
       for(;;){
         backupThrowIfCanceled();
+        if(workerError)return {name,parts,archivedRows};
         // 미수 거래이력은 settings/arHistoryMeta.version으로 실제 로딩되는 데이터만 조회.
         // 구버전이나 중도 실패 때 남은 문서를 전부 읽는 기존 병목을 제거한다.
         if(name==='arHistoryChunks'&&!arHistoryInfo?.version)break;
@@ -82,22 +90,49 @@ async function downloadOperationalBackup(reason='백업 데이터 다운로드',
           for(const row of rows){
             if(String(row.data.version||'')!==arHistoryInfo.version||!Array.isArray(row.data.rows))
               throw new Error('미수 거래이력 버전/형식 검증 실패: '+row.id);
-            manifest.metrics.arHistory.archivedRows+=row.data.rows.length;
+            archivedRows+=row.data.rows.length;
           }
         }
-        await addPart(name,rows,partIndex++);
+        await addPart(rows);
         lastDoc=snap.docs[snap.docs.length-1];
-        setDataSafetyStatus(`${scopeText} 백업 읽는 중… ${i+1}/${scope.collections.length} · ${name} ${manifest.counts[name].toLocaleString()}건 · ${backupByteText(stat.bytes)} · ${stat.pages}회 조회`);
+        report(`${name} ${documents.toLocaleString()}건 · ${backupByteText(stat.bytes)} · ${stat.pages}회 조회`);
         backupThrowIfCanceled();
         await backupYieldToBrowser();
         if(snap.size<backupPageSizeFor(name))break;
       }
     }
-    stat.documents=manifest.counts[name];
-    if(name==='arHistoryChunks'&&manifest.metrics.arHistory.archivedRows!==arHistoryInfo.expectedRows)
-      throw new Error(`미수 거래이력 일부가 누락되어 백업을 중단했습니다. 정상 ${arHistoryInfo.expectedRows.toLocaleString()}건 / 실제 ${manifest.metrics.arHistory.archivedRows.toLocaleString()}건. 서버 원본은 변경되지 않았습니다.`);
-    setDataSafetyStatus(`${scopeText} 백업 읽는 중… ${i+1}/${scope.collections.length} · ${name} ${stat.documents.toLocaleString()}건 · ${backupByteText(stat.bytes)} · 서버조회 ${backupTimeText(stat.readMs)}`);
+    stat.documents=documents;
+    finishedCollections++;
+    report(`${name} ${documents.toLocaleString()}건 · ${backupByteText(stat.bytes)} · 서버조회 ${backupTimeText(stat.readMs)}`);
+    return {name,parts,archivedRows};
+  };
+  const collectionResults=new Array(scope.collections.length);
+  let nextCollection=0;
+  const runBackupWorker=async()=>{
+    for(;;){
+      if(workerError)return;
+      const index=nextCollection++;
+      if(index>=scope.collections.length)return;
+      try{
+        collectionResults[index]=await readOneCollection(scope.collections[index]);
+      }catch(e){
+        workerError=e;throw e;
+      }
+    }
+  };
+  const workerCount=Math.max(1,Math.min(OPERATIONAL_BACKUP_CONCURRENCY,scope.collections.length));
+  await Promise.all(Array.from({length:workerCount},runBackupWorker));
+  if(workerError)throw workerError;
+  // 순차 백업과 같은 순서(컬렉션 순서 → 조각 순서)로 manifest를 조립한다.
+  for(const result of collectionResults){
+    manifest.collections[result.name]=result.parts.map(x=>x.file);
+    manifest.counts[result.name]=result.parts.reduce((n,x)=>n+x.count,0);
+    for(const part of result.parts)manifest.parts.push({collection:result.name,file:part.file,count:part.count,sha256:part.sha256});
+    partTotal+=result.parts.length;
+    if(result.name==='arHistoryChunks'&&manifest.metrics.arHistory)manifest.metrics.arHistory.archivedRows=result.archivedRows;
   }
+  if(scope.collections.includes('arHistoryChunks')&&manifest.metrics.arHistory&&manifest.metrics.arHistory.archivedRows!==arHistoryInfo.expectedRows)
+    throw new Error(`미수 거래이력 일부가 누락되어 백업을 중단했습니다. 정상 ${arHistoryInfo.expectedRows.toLocaleString()}건 / 실제 ${manifest.metrics.arHistory.archivedRows.toLocaleString()}건. 서버 원본은 변경되지 않았습니다.`);
   // 메뉴별 데이터 저장소별로 집계합니다. settings는 여러 메뉴가 쓰는 공통 저장소이므로 별도 분리합니다.
   for(const cat of scope.categories){
     const cols=cat.collections.filter(n=>scope.collections.includes(n));

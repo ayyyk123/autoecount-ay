@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>아도라블 매출 자동화 v4.98</title>
+<title>아도라블 매출 자동화 v4.99</title>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="js/vendor/jszip.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
@@ -47,8 +47,8 @@
     </div>
     <div class="headRight">
       <details class="versionDisclosure" id="appVersionDisclosure">
-        <summary class="versionSummary" title="버전 변경사항 펼치기"><span id="appVersionLabel">v4.98</span><span class="versionCaret" aria-hidden="true">▾</span></summary>
-        <div class="versionChanges">신규 거래처 수동매칭 허용 · 그룹 미지정 신규규칙 보존</div>
+        <summary class="versionSummary" title="버전 변경사항 펼치기"><span id="appVersionLabel">v4.99</span><span class="versionCaret" aria-hidden="true">▾</span></summary>
+        <div class="versionChanges">VAT 규칙 장끼명 한 줄 · 동명 거래처 둘 중 선택 · 적용일 종료일(∼) 인식 · 거래처규칙 자동삭제 없음 · 백업 병렬화 + 압축 중단 수정</div>
       </details>
       <div id="autosaveStatus" class="autosaveStatus">최근 자동저장 확인 중…</div>
       <div id="firebaseSyncStatus" class="firebaseSyncStatus">Firebase 연결 대기</div>
@@ -227,12 +227,13 @@
 
     <details class="rulesBox" id="rulesVatBox" open>
       <summary>VAT 거래처 규칙 · 1.1 계산</summary>
-      <div class="rulesHint"><b>현재규칙 보기 버튼 없이</b> 전체 규칙이 아래 목록에 바로 표시됩니다. Firebase 사용자규칙 → 기존 학습규칙 → 신상마켓 기본규칙 순으로 적용합니다. 기존 규칙을 수정하면 사용자규칙으로 덮어쓰며, 기존 규칙을 삭제하면 자동적용 제외로 저장할 수 있습니다.</div>
+      <div class="rulesHint"><b>현재규칙 보기 버튼 없이</b> 전체 규칙이 아래 목록에 바로 표시됩니다. 규칙은 <b>장끼명 한 줄</b>로 저장되며, 장끼명 규칙 → 이카운트명·코드로 옛날 저장된 규칙 → 기존 학습규칙 → 신상마켓 기본규칙 순으로 적용합니다.</div>
       <div class="rulesEditRow">
         <input id="rulesVatCustomer" class="grow" list="customerChoices" placeholder="거래처코드 또는 거래처명">
         <select id="rulesVatMode"><option value="included">부가세 포함 → 단가÷1.1</option><option value="separate">부가세 별도 → 단가 그대로</option></select>
         <button id="rulesVatSave" class="btn" type="button">추가/수정 저장</button>
         <button id="rulesVatClear" class="btn light" type="button">입력 비우기</button>
+        <button id="rulesVatCleanup" class="btn light" type="button">옛 키 중복 규칙 정리</button>
       </div>
       <div id="rulesVatStatus" class="ruleStatus">거래처를 입력하면 사용자 VAT 규칙을 추가할 수 있습니다.</div>
       <div class="rulesToolbar">

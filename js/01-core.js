@@ -302,12 +302,94 @@ function findVatRuleCustomer(v){
   if(!c)return {query:q,customer:q,code:'',name:q,jangkiName:''};
   return {query:q,customer:norm(c.jangkiName)||norm(c.name),code:norm(c.code),name:norm(c.name),jangkiName:norm(c.jangkiName)};
 }
+/* v5.0 (D): VAT 규칙은 '장끼명' 하나를 키로 쓴다.
+   예전에는 저장 경로마다 키가 달라(장끼명·이카운트명·코드) 같은 거래처가 목록에 두 줄로 보이고
+   어느 값이 적용될지가 엑셀의 이름 표기에 따라 갈렸다. 저장·삭제·적용을 모두 이 키로 맞춘다. */
+const vatRuleMasterCache={source:null,size:-1,byKey:new Map()};
+function vatRuleMasterRecord(customer){
+  const q=norm(customer);
+  if(!q)return null;
+  const rows=cloud.runtimeCustomers||[];
+  if(vatRuleMasterCache.source!==rows||vatRuleMasterCache.size!==rows.length){
+    Object.assign(vatRuleMasterCache,{source:rows,size:rows.length,byKey:new Map()});
+  }
+  const cache=vatRuleMasterCache.byKey;
+  if(cache.has(q))return cache.get(q);
+  const rec=rows.find(x=>norm(x.jangkiName)===q)||rows.find(x=>norm(x.code)===q)||rows.find(x=>norm(x.name)===q)||null;
+  cache.set(q,rec);
+  return rec;
+}
+function vatRuleCanonicalKey(customer){
+  const q=norm(customer);
+  if(!q)return '';
+  if(q==='신상마켓-*')return '__shinsang_default__';
+  const m=vatRuleMasterRecord(q);
+  return norm(m?.jangkiName)||norm(m?.name)||norm(m?.code)||q;
+}
+/* 이 거래처를 가리킬 수 있는 키(장끼명=정식 키, 이카운트명·코드=옛 키).
+   이름만 우연히 같은 다른 거래처(코드가 다름)는 섞지 않는다. */
+function vatRuleRelatedKeys(customer){
+  const q=norm(customer);
+  const canonical=vatRuleCanonicalKey(q);
+  if(!canonical)return {canonical:'',keys:[]};
+  if(canonical==='__shinsang_default__')return {canonical,keys:[canonical]};
+  const m=vatRuleMasterRecord(q);
+  if(!m)return {canonical,keys:[canonical]};
+  const code=norm(m.code);
+  const sameCustomer=v=>{
+    const k=norm(v);if(!k)return false;
+    if(k===canonical)return true;
+    const other=vatRuleMasterRecord(k);
+    return !other||norm(other.code)===code;
+  };
+  return {canonical,keys:[...new Set([canonical,...[norm(m.name),code,q].filter(sameCustomer)])]};
+}
+/* 장끼명 문서 한 개로 저장하고, 같은 거래처의 옛 이카운트명·코드 문서는 지운다. */
+async function saveVatRuleForCustomer(customer,mode,fields={}){
+  const {canonical,keys}=vatRuleRelatedKeys(customer);
+  const key=canonical||norm(customer);
+  if(!key)throw new Error('VAT 규칙을 저장할 거래처를 확인하지 못했습니다.');
+  const data={...fields,customer:key,mode,updatedAt:firebase.firestore.FieldValue.serverTimestamp()};
+  await userCol('vatRules').doc(safeId(key)).set(data,{merge:true});
+  if(!cloud.vatRules)cloud.vatRules=new Map();
+  cloud.vatRules.set(key,mode);
+  // 같은 거래처가 옛 키로 하나 더 남아 값이 갈리지 않도록 옛 키 문서를 정리한다.
+  const removed=[];
+  for(const k of keys){
+    if(!k||k===key||k==='__shinsang_default__')continue;
+    if(!cloud.vatRules.has(k))continue;
+    await userCol('vatRules').doc(safeId(k)).delete();
+    cloud.vatRules.delete(k);removed.push(k);
+  }
+  return {key,removed};
+}
+/* 이 거래처의 규칙을 장끼명·옛 키 모두 지운다(삭제 후 값이 남지 않게). */
+async function deleteVatRuleForCustomer(customer){
+  const {canonical,keys}=vatRuleRelatedKeys(customer);
+  const targets=[...new Set([canonical,...keys,norm(customer)].filter(Boolean))];
+  const removed=[];
+  for(const k of targets){
+    if(!cloud.vatRules?.has?.(k))continue;
+    await userCol('vatRules').doc(safeId(k)).delete();
+    cloud.vatRules.delete(k);removed.push(k);
+  }
+  return removed;
+}
 function getVatRuleInfo(customer){
-  const c=norm(customer),master=(cloud.runtimeCustomers||[]).find(x=>norm(x.name)===c||norm(x.jangkiName)===c||norm(x.code)===c);
-  const keys=[c,master&&norm(master.jangkiName),master&&norm(master.name),master&&norm(master.code)].filter(Boolean);
-  for(const k of keys)if(cloud.vatRules.has(k)){const v=cloud.vatRules.get(k);return v==='none'?{mode:null,source:'사용자 자동적용 제외',blocked:true}:{mode:v,source:'Firebase 저장규칙'};}
-  for(const k of keys)if(LEARNED_VAT_RULES[k])return {mode:LEARNED_VAT_RULES[k],source:'기존 학습규칙'};
-  if(keys.some(k=>k.startsWith('신상마켓-'))){if(cloud.vatRules.has('__shinsang_default__')){const v=cloud.vatRules.get('__shinsang_default__');return v==='none'?{mode:null,source:'사용자 자동적용 제외',blocked:true}:{mode:v,source:'Firebase 신상마켓 기본규칙'};}return {mode:'separate',source:'신상마켓 기본규칙'};}
+  const c=norm(customer),{canonical,keys}=vatRuleRelatedKeys(c);
+  // 장끼명(정식 키)이 항상 먼저. 옛 이카운트명·코드 규칙은 장끼명 규칙이 없을 때만 쓴다.
+  const ordered=[...new Set([canonical,...keys,c].filter(Boolean))];
+  for(const k of ordered){
+    if(!cloud.vatRules.has(k))continue;
+    const v=cloud.vatRules.get(k),legacy=k!==canonical;
+    if(v==='none')return {mode:null,source:legacy?`사용자 자동적용 제외(옛 키: ${k})`:'사용자 자동적용 제외',blocked:true,key:k,legacy};
+    return {mode:v,source:legacy?`Firebase 저장규칙(옛 키: ${k})`:'Firebase 저장규칙',key:k,legacy};
+  }
+  for(const k of ordered)if(LEARNED_VAT_RULES[k])return {mode:LEARNED_VAT_RULES[k],source:'기존 학습규칙',key:k};
+  if(ordered.some(k=>k.startsWith('신상마켓-'))){
+    if(cloud.vatRules.has('__shinsang_default__')){const v=cloud.vatRules.get('__shinsang_default__');return v==='none'?{mode:null,source:'사용자 자동적용 제외',blocked:true,key:'__shinsang_default__'}:{mode:v,source:'Firebase 신상마켓 기본규칙',key:'__shinsang_default__'};}
+    return {mode:'separate',source:'신상마켓 기본규칙'};
+  }
   return {mode:null,source:null};
 }
 function getVatRule(customer){return getVatRuleInfo(customer).mode}
@@ -327,20 +409,17 @@ async function saveVatRuleManager(){
     if(!user)throw new Error('로그인 후 저장해 주세요.');
     const target=findVatRuleCustomer($('vatRuleCustomerInput')?.value||''),mode=$('vatRuleModeInput')?.value||'';
     if(!target||!mode)throw new Error('거래처와 VAT 규칙을 선택해 주세요.');
-    const docKey=target.customer;
-    await userCol('vatRules').doc(safeId(docKey)).set({customer:docKey,code:target.code||'',name:target.name||'',jangkiName:target.jangkiName||'',mode,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
-    [docKey,target.code,target.name,target.jangkiName].map(norm).filter(Boolean).forEach(k=>cloud.vatRules.set(k,mode));
-    showVatRuleManagerStatus(`<b>${esc(target.code||'')} ${esc(target.name||docKey)}</b> · <b>${esc(vatModeText(mode))}</b>으로 저장했습니다. 현재 열어둔 장끼가 있으면 <b>자동 변환·검수</b>를 다시 눌러 반영해 주세요.`,'ok');
+    const saved=await saveVatRuleForCustomer(target.customer,mode,{code:target.code||'',name:target.name||'',jangkiName:target.jangkiName||''});
+    showVatRuleManagerStatus(`<b>${esc(target.code||'')} ${esc(target.name||saved.key)}</b> · <b>${esc(vatModeText(mode))}</b>으로 저장했습니다. 장끼명 <b>${esc(saved.key)}</b> 한 줄로 저장됩니다.${saved.removed.length?` 옛 키 ${saved.removed.length}건을 정리했습니다.`:''} 현재 열어둔 장끼가 있으면 <b>자동 변환·검수</b>를 다시 눌러 반영해 주세요.`,'ok');
   }catch(e){showVatRuleManagerStatus(esc(e.message||e),'bad')}
 }
 async function deleteVatRuleManager(){
   try{
     if(!user)throw new Error('로그인 후 삭제해 주세요.');
     const target=findVatRuleCustomer($('vatRuleCustomerInput')?.value||'');if(!target)throw new Error('거래처를 입력해 주세요.');
-    await userCol('vatRules').doc(safeId(target.customer)).delete();
-    [target.customer,target.code,target.name,target.jangkiName].map(norm).filter(Boolean).forEach(k=>cloud.vatRules.delete(k));
+    const removed=await deleteVatRuleForCustomer(target.customer);
     const info=getVatRuleInfo(target.customer);
-    showVatRuleManagerStatus(`<b>${esc(target.code||'')} ${esc(target.name||target.customer)}</b>의 사용자 저장규칙을 삭제했습니다. 현재 적용값: <b>${esc(vatModeText(info.mode))}</b>${info.source?' · '+esc(info.source):''}`,'ok');
+    showVatRuleManagerStatus(`<b>${esc(target.code||'')} ${esc(target.name||target.customer)}</b>의 사용자 저장규칙을 삭제했습니다(${removed.length}건). 현재 적용값: <b>${esc(vatModeText(info.mode))}</b>${info.source?' · '+esc(info.source):''}`,'ok');
     if(info.mode&&$('vatRuleModeInput'))$('vatRuleModeInput').value=info.mode;
   }catch(e){showVatRuleManagerStatus(esc(e.message||e),'bad')}
 }

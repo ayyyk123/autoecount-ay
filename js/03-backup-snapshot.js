@@ -305,6 +305,9 @@ function downloadTextFile(text,fileName,type='application/json'){
 // 백업 다운로드 경로는 Firestore 읽기 전용입니다. 기존 데이터/설정에는 쓰지 않습니다.
 const OPERATIONAL_BACKUP_ZIP_SCHEMA=2;
 const OPERATIONAL_BACKUP_PAGE_DOCS=12;
+// v5.0: 백업은 컬렉션 4개를 동시에 읽는다(컬렉션 안 페이지 순서는 그대로).
+// 너무 높이면 Firestore 동시 요청과 메모리가 늘어나므로 4로 제한한다.
+const OPERATIONAL_BACKUP_CONCURRENCY=4;
 // v4.82: 대용량 미수거래 이력은 페이지를 작게 읽어 UI/메모리 급증을 완화합니다.
 const OPERATIONAL_BACKUP_AR_PAGE_DOCS=16;  // v4.85: 현재 버전 이력만 16개 단위로 조회해 왕복 횟수 감소
 const OPERATIONAL_BACKUP_AR_WEEK_PAGE_DOCS=6;

@@ -212,8 +212,8 @@ async function loadCloudData(){
   cloud.vatRules=new Map(vs.docs.map(d=>[norm(d.data().customer),d.data().mode]));
   rebuildCloudMaps();
   try{await loadCustomerPendingReview()}catch(e){console.error("거래처 변경 검토 대기자료 불러오기 실패",e);cloud.customerPending=null;showCustomerNotice("거래처 검토자료 불러오기 실패",[e.message||String(e)])}
-  // 기존에 저장된 규칙 중 그룹명을 설정하지 않은 거래처는 서버에서도 정리한다.
-  try{await pruneUngroupedCustomerAliases()}catch(e){console.error('그룹 미설정 거래처규칙 정리 실패',e);showCustomerNotice('거래처규칙 정리 확인', ['그룹 미설정 규칙의 서버 삭제가 완료되지 않았습니다. 다시 로그인하거나 거래처리스트 업데이트를 실행해 주세요.'])}
+  // v5.0 (B): 그룹명 없는 규칙도 더 이상 서버에서 지우지 않는다(보존).
+  try{await pruneUngroupedCustomerAliases()}catch(e){console.error('거래처규칙 확인 실패',e);showCustomerNotice('거래처규칙 확인', ['저장된 거래처규칙을 확인하지 못했습니다. 규칙은 삭제되지 않았습니다.'])}
   renderRulesDashboard();
   updateMasterStats();
   updateAuthUI();
@@ -625,7 +625,7 @@ async function commitCustomerMasterEntries(entries,fileName,allowedAliases=null)
     await saveCustomerMasterToFirebase(entries,fileName);
     cloud.customers=entries;
     rebuildCustomerMapsFromEntries(entries);
-    const removedRules=await pruneUngroupedCustomerAliases();
+    // v5.0 (B): 예전에는 여기서 그룹명 없는 규칙을 서버에서 지웠다. 지금은 보존한다.
     const changed=[],warnings=[],salesWarnings=[],updates=[];
     for(const [key,old] of before){
       if(allowedAliases&&!allowedAliases.has(key))continue;
@@ -702,7 +702,7 @@ async function commitCustomerMasterEntries(entries,fileName,allowedAliases=null)
     }
     renderCustomerRulesAfterSave();
     updateMasterStats();
-    $('statusBox').innerHTML=`<p class="ok">✓ 거래처 기준정보 ${entries.length.toLocaleString()}개를 <b>${esc(fileName)}</b> 기준으로 업데이트했습니다. · 그룹 미설정 규칙 삭제 ${removedRules}건 · 코드 변경 ${changed.length}건 · 확인 필요 ${warnings.length+salesWarnings.length}건</p>`;
+    $('statusBox').innerHTML=`<p class="ok">✓ 거래처 기준정보 ${entries.length.toLocaleString()}개를 <b>${esc(fileName)}</b> 기준으로 업데이트했습니다. · 저장된 거래처규칙은 자동으로 삭제하지 않음(그룹명 없는 규칙 ${ungroupedCustomerAliasCount()}건 유지) · 코드 변경 ${changed.length}건 · 확인 필요 ${warnings.length+salesWarnings.length}건</p>`;
     // 변경 내용은 업데이트 승인 전에 한 번만 보여준다. 장끼 파일에만 있는 불일치는 별도 통지한다.
     if(salesWarnings.length)showCustomerNotice('매출변환 시 확인할 사항',salesWarnings.map(x=>'확인 필요: '+x));
 }
