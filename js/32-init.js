@@ -22,4 +22,4 @@ setupTaxListResize();
 setupCompareFileSelectionStatus();
 renderMonthlySalesCompareHistory();
 renderJobList();
-renderAllDraftFiles(); restoreDraftFiles().finally(initFirebase);
+renderAllDraftFiles(); restoreDraftFiles().finally(()=>{initFirebase(); if(typeof invBindAuthObserver==='function')invBindAuthObserver();});
