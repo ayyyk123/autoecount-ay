@@ -613,7 +613,7 @@ async function showJobSalesDetail(id,date,loc){
     ${renderJobSpecialTickets(specialRows)}`;
   /* 기존 세부금액·샘플·택배비·화물비 표시는 그대로 두고, 그 아래에 매출 보정(수정·추가·삭제) 섹션을 별도로 붙인다. */
   if(typeof invSalesDatePanelHtml==='function'){
-    box.innerHTML+=invSalesDatePanelHtml(date,loc,'invJobSalesAdjMount',false);
+    box.innerHTML+=invSalesDatePanelHtml(date,loc,'invJobSalesAdjMount',false,id);
   }
 }
 async function downloadJobOutput(id,type){try{await activateJob(id);if(type==='sales')downloadSales(id);else if(type==='cash')downloadCash(id);else if(type==='receipt')await downloadCashReceipt(id)}catch(e){showError(e)}}
