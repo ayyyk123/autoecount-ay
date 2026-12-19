@@ -1,5 +1,16 @@
 /* js/37-inventory-ui-core.js — 재고관리 화면 공통 + 현재고 · 기초재고/매칭규칙/판매연동 · 실재고조사 */
 let invSetupDone=false;
+let invAuthBound=false;
+/* Firebase 초기화(initFirebase) 뒤에만 인증 관찰자를 등록한다. 초기화 전에 부르면 잡아채지 않고 false를 반환한다. */
+function invBindAuthObserver(){
+  if(invAuthBound)return true;
+  try{
+    if(!(window.firebase&&firebase.auth&&typeof firebase.auth==='function'&&Array.isArray(firebase.apps)&&firebase.apps.length))return false;
+    firebase.auth().onAuthStateChanged(u=>{try{invHandleAuth(u);}catch(e){console.warn('재고관리 인증 반응 오류',e);}});
+    invAuthBound=true;
+    return true;
+  }catch(e){console.warn('재고관리 인증 관찰 연결 실패',e);return false;}
+}
 function invSafeText(v){return invEsc(v==null?'':v);}
 function invBadge(text,kind){return `<span class="inv-badge ${kind||''}">${invEsc(text)}</span>`;}
 function invKpiCard(label,value,sub,kind){
@@ -18,14 +29,9 @@ function setupInventoryUI(){
   if(!invState.ui.countDate)invState.ui.countDate=invNowDash();
   if(!invState.ui.orderFormDate)invState.ui.orderFormDate=invNowDash();
   /* 인증 상태 변화를 관찰만 한다(기존 인증 로직은 unchanged) */
-  try{
-    if(window.firebase&&firebase.auth&&typeof firebase.auth==='function'){
-      firebase.auth().onAuthStateChanged(u=>{try{invHandleAuth(u);}catch(e){console.warn('재고관리 인증 반응 오류',e);}});
-    }
-  }catch(e){console.warn('재고관리 인증 관찰 연결 실패',e);}
+  invBindAuthObserver();
   invBindFilterPopoverOutside();
-  const initialUser=(typeof user!=='undefined'&&user)?user:null;
-  invHandleAuth(initialUser);
+  invHandleAuth(typeof invAuthUser==='function'?invAuthUser():((typeof user!=='undefined'&&user)?user:null));
 }
 function invRenderInventoryTab(){
   invRenderSubTabs();

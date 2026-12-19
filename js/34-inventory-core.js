@@ -262,10 +262,20 @@ function invCompareSku(a,b){
 function invDeepClone(v){return v==null?v:JSON.parse(JSON.stringify(v));}
 
 /* ── 저장소 모드 ── */
-function invIsCloud(){return invState.storageMode==='cloud'&&!!(typeof user!=='undefined'&&user)&&!!(typeof db!=='undefined'&&db);}
+/* 전역 user 대신 실제 Firebase 인증 객체를 우선 사용한다(재고관리 인증 반응이 앱 인증 반응보다 먼저 와도 동작하도록). */
+function invAuthUser(){
+  try{
+    if(typeof firebase!=='undefined'&&firebase.auth&&typeof firebase.auth==='function'&&Array.isArray(firebase.apps)&&firebase.apps.length){
+      return firebase.auth().currentUser||null;
+    }
+  }catch(e){}
+  return (typeof user!=='undefined'&&user)?user:null;
+}
+function invIsCloud(){return invState.storageMode==='cloud'&&!!invState.uid&&!!(typeof db!=='undefined'&&db);}
 function invCloudCol(name){
-  if(typeof user==='undefined'||!user)throw new Error('로그인이 필요합니다.');
-  return db.collection('users').doc(user.uid).collection(name);
+  const uid=invState.uid||((invAuthUser()||{}).uid||null);
+  if(!uid)throw new Error('로그인이 필요합니다.');
+  return db.collection('users').doc(uid).collection(name);
 }
 function invNowIso(){return new Date().toISOString();}
 
@@ -473,14 +483,21 @@ async function invLoadHistoryRows(){
 }
 
 /* ── 통합 로드 ── */
-async function invLoadAll(force=false){
-  if(invState.loading)return invState.loading;
+async function invLoadAll(force=false,authUser){
+  if(invState.loading){
+    if(!force)return invState.loading;
+    const prev=invState.loading;
+    try{await prev;}catch(e){}
+    if(invState.loading&&invState.loading!==prev)return invState.loading;
+    if(invState.loaded&&!force)return;
+  }
   if(invState.loaded&&!force)return;
   const task=(async()=>{
     invState.cloudError='';
-    const useCloud=!!(typeof user!=='undefined'&&user)&&!!(typeof db!=='undefined'&&db);
+    const activeUser=(authUser!==undefined)?authUser:invAuthUser();
+    const useCloud=!!activeUser&&!!(typeof db!=='undefined'&&db);
     invState.storageMode=useCloud?'cloud':'local';
-    invState.uid=useCloud&&user?user.uid:null;
+    invState.uid=useCloud&&activeUser?activeUser.uid:null;
     try{
       if(useCloud){await invLoadCloudState();await invLoadSalesRows();}
       else{invLoadLocalState();}
@@ -507,13 +524,15 @@ function invOnTabOpen(){
   }
 }
 function invHandleAuth(u){
-  const useCloud=!!u&&!!(typeof db!=='undefined'&&db);
-  if(useCloud&&invState.uid===u.uid&&invState.loaded&&invState.storageMode==='cloud')return;
-  if(!useCloud&&invState.storageMode==='local'&&invState.loaded)return;
+  const activeUser=(u!==undefined)?u:invAuthUser();
+  const useCloud=!!activeUser&&!!(typeof db!=='undefined'&&db);
+  const nextUid=useCloud?activeUser.uid:null;
+  if(useCloud&&invState.uid===nextUid&&invState.loaded&&invState.storageMode==='cloud')return;
+  if(!useCloud&&invState.storageMode==='local'&&invState.loaded&&!invState.uid)return;
   invState.loaded=false;
   invState.salesRowsLoaded=false;invState.historyRowsLoaded=false;
   invState.salesRowsLoading=null;invState.historyRowsLoading=null;
-  invLoadAll(true).then(()=>invRenderInventoryTab());
+  invLoadAll(true,activeUser).then(()=>invRenderInventoryTab());
 }
 
 /* ── 쓰기: 각 저장은 현재 모드(local/cloud)에 맞춰 저장한다 ── */
