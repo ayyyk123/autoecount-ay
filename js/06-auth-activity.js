@@ -21,11 +21,123 @@ function updateAuthUI(){
 }
 function resetCloud(){recentSalesJangkiNames=new Set();activityLogs=[];renderActivityHistory();cloud={ready:false,customers:[],customerMasterMeta:null,items:[],aliases:new Map(),customerAliases:new Map(),customerAuditDecisions:new Map(),customerPending:null,runtimeCustomers:[],vatRules:new Map(),customerMaps:{jangki:new Map(),ecount:new Map()},itemMap:new Map(),itemByCode:new Map(),itemNameToCodes:new Map()}; monthlyCompareHistory=[];shinsangDepositAliases=new Map();shinsangCompareHistory=[];shinsangCompareState={sales:[],deposits:[],rows:[],filter:'mismatch',search:'',meta:{},reviews:{}};shinsangHistoryOpenMonths=new Set();renderRulesDashboard();renderMonthlySalesCompareHistory();renderShinsangCompareHistory();renderShinsangCompare(); updateMasterStats(); updateAuthUI(); setDataSafetyStatus('로그인 후 백업 기능을 사용할 수 있습니다.'); setFirebaseSyncStatus('로그인 후 Firebase 데이터를 불러옵니다.'); if($('autosaveStatus')){$('autosaveStatus').className='autosaveStatus';$('autosaveStatus').textContent='로그인 후 자동저장 시각을 확인합니다.';}}
 function userCol(name){if(!user)throw new Error('로그인이 필요합니다.'); return db.collection('users').doc(user.uid).collection(name)}
+
+/* ── 대표님(공유) 계정 역할 분리 — 설정은 js/config/company-access.js ──
+   appRole: null(로그인 전) | 'owner'(아영님) | 'boss'(대표님) | 'default'(그 밖의 계정, 기존 동작 그대로).
+   소유자·일반 계정은 companyDataUidFor() === user.uid 라서 기존 경로·동작이 100% 그대로다. */
+let appRole=null;
+function isBossRole(){return appRole==='boss';}
+function companyAccessNormList(list){return (Array.isArray(list)?list:[]).map(x=>String(x==null?'':x).trim().toLowerCase()).filter(Boolean);}
+function companyAccessOwnerMatch(u){
+  if(!u)return false;
+  const ownerUid=String(window.COMPANY_OWNER_UID||'').trim(),ownerEmail=String(window.COMPANY_OWNER_EMAIL||'').trim().toLowerCase();
+  const uid=String(u.uid||'').trim(),email=String(u.email||'').trim().toLowerCase();
+  return (!!ownerUid&&uid===ownerUid)||(!!ownerEmail&&email===ownerEmail);
+}
+function companyAccessBossListMatch(u,emails,uids){
+  if(!u||companyAccessOwnerMatch(u))return false;
+  const uid=String(u.uid||'').trim(),email=String(u.email||'').trim().toLowerCase();
+  return (!!email&&companyAccessNormList(emails).includes(email))||(!!uid&&companyAccessNormList(uids).includes(uid));
+}
+function companyAccessIsBossUser(u){
+  const target=u||((typeof user!=='undefined'&&user)?user:null);
+  if(!target)return appRole==='boss';
+  if(companyAccessOwnerMatch(target))return false;
+  if(companyAccessBossListMatch(target,window.COMPANY_BOSS_EMAILS,window.COMPANY_BOSS_UIDS))return true;
+  return appRole==='boss';
+}
+/* 데이터를 읽고 쓸 users/{uid} 경로. 대표님이면 소유자(아영님) UID, 나머지는 자기 UID. */
+function companyDataUidFor(u){
+  const target=u||((typeof user!=='undefined'&&user)?user:null);
+  if(companyAccessIsBossUser(target))return window.COMPANY_OWNER_UID||null;
+  return target&&target.uid?target.uid:null;
+}
+function companyDataUid(){return companyDataUidFor(typeof user!=='undefined'?user:null);}
+/* 로그인한 계정의 역할 판별: 소유자 → 대표님(설정 목록 또는 Firestore companyConfig/access) → 그 밖은 기존 동작. */
+async function resolveCompanyRole(u){
+  if(!u)return null;
+  if(companyAccessOwnerMatch(u))return 'owner';
+  if(companyAccessBossListMatch(u,window.COMPANY_BOSS_EMAILS,window.COMPANY_BOSS_UIDS))return 'boss';
+  try{
+    if(typeof db!=='undefined'&&db){
+      const snap=await db.collection('companyConfig').doc('access').get();
+      if(snap&&snap.exists){const d=snap.data()||{};if(companyAccessBossListMatch(u,d.bossEmails,d.bossUids))return 'boss';}
+    }
+  }catch(e){console.warn('companyConfig/access 확인 실패(무시)',e);}
+  return 'default';
+}
+function companyBossTabs(){const list=Array.isArray(window.COMPANY_BOSS_TABS)?window.COMPANY_BOSS_TABS.filter(Boolean):[];return list.length?list:['ar','inventory'];}
+function companyTabAllowed(tab){return appRole!=='boss'||companyBossTabs().includes(tab);}
+function companyDefaultTab(){const t=String(window.COMPANY_BOSS_DEFAULT_TAB||''),tabs=companyBossTabs();return tabs.includes(t)?t:(tabs.includes('inventory')?'inventory':tabs[0]);}
+/* 미수관리(AR) 전용 컬렉션 경로. 소유자에게는 userCol(name)과 완전히 같은 경로다. */
+function arCol(name){
+  const target=(typeof user!=='undefined'&&user)?user:null;
+  const uid=companyDataUidFor(target);
+  if(!target||!uid)throw new Error('로그인이 필요합니다.');
+  return db.collection('users').doc(uid).collection(name);
+}
+/* 대표님 모드 화면: 미수관리·재고관리 탭만 보이고, 전체 백업/복원·자동저장 표시는 숨긴다. */
+function applyCompanyRoleUI(){
+  const boss=appRole==='boss';
+  try{if(typeof document!=='undefined'&&document.body)document.body.classList.toggle('companyBossMode',boss);}catch(e){}
+  if(typeof document==='undefined')return;
+  document.querySelectorAll('#workTabs [data-work-tab]').forEach(btn=>{
+    const allowed=!boss||companyBossTabs().includes(btn.dataset.workTab);
+    btn.classList.toggle('hidden',boss&&!allowed);
+    if(boss&&!allowed)btn.setAttribute('aria-hidden','true');else btn.removeAttribute('aria-hidden');
+  });
+  const actions=document.querySelector('.dataSafetyActions');
+  if(actions)actions.classList.toggle('hidden',boss);
+  ['dataSafetyStatus','backupPerformance','autosaveStatus'].forEach(id=>{const el=document.getElementById(id);if(el)el.classList.toggle('hidden',boss);});
+  let note=document.getElementById('companyRoleNote');
+  if(boss){
+    if(!note){note=document.createElement('span');note.id='companyRoleNote';note.className='small companyRoleNote';const st=document.getElementById('authStatus');if(st)st.insertAdjacentElement('afterend',note);}
+    note.textContent=' · 대표님 모드 (미수관리 · 재고관리)';
+  }else if(note){note.remove();}
+}
+/* 대표님 화면에 필요한 거래처 기준정보(이름·남평화 구분)만 소유자 경로에서 읽기 전용으로 불러온다. */
+async function loadBossCustomerMaster(){
+  const ownerUid=String(window.COMPANY_OWNER_UID||'');
+  if(!ownerUid||!db)return {meta:null,entries:[]};
+  const base=db.collection('users').doc(ownerUid);
+  const metaSnap=await base.collection('settings').doc('customerMaster').get();
+  if(!metaSnap.exists)return {meta:null,entries:[]};
+  const meta=metaSnap.data()||{};
+  const version=String(meta.version||'');
+  if(!version)return {meta,entries:[]};
+  const snap=await base.collection('customerMasterChunks').where('version','==',version).get();
+  const docs=(snap.docs||[]).map(d=>d.data()||{}).filter(d=>String(d.version||'')===version).sort((a,b)=>Number(a.index||0)-Number(b.index||0));
+  const entries=[];
+  for(const d of docs)if(Array.isArray(d.rows))entries.push(...d.rows);
+  return {meta,entries};
+}
+/* 대표님 로그인 시 공통 로더(매출변환·세금계산서·규칙 등 개인 자료) 대신 이것만 실행한다. */
+async function loadBossCloudData(){
+  resetCloud();
+  try{
+    const cm=await loadBossCustomerMaster();
+    cloud.customers=cm.entries||[];
+    cloud.customerMasterMeta=cm.meta||null;
+    if(typeof rebuildCustomerMapsFromEntries==='function')rebuildCustomerMapsFromEntries(cloud.customers);
+    if(typeof renderCustomerChoices==='function')renderCustomerChoices();
+  }catch(e){
+    console.warn('대표님 화면 거래처 기준정보를 불러오지 못했습니다(미수관리 거래처명 표시만 생략됩니다)',e);
+    cloud.customers=[];cloud.customerMasterMeta=null;
+  }
+  cloud.ready=true;
+  updateAuthUI();
+  applyCompanyRoleUI();
+  const now=new Date(),pad=n=>String(n).padStart(2,'0');
+  setFirebaseSyncStatus(`✓ 대표님 계정 · 미수관리·재고관리 자료 준비 완료 ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`,'ok');
+  if($('statusBox'))$('statusBox').innerHTML='<p class="ok">✓ 대표님 계정으로 로그인했습니다. <b>미수관리</b> · <b>재고관리</b> 탭을 사용할 수 있습니다.</p>';
+  applyWorkTab(companyDefaultTab(),true);
+}
 function activityLocalYmd(ms=Date.now()){const d=new Date(Number(ms)||Date.now());return `${d.getFullYear()}${pad2(d.getMonth()+1)}${pad2(d.getDate())}`}
 function activityTimeText(ms){const d=new Date(Number(ms)||Date.now());return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`}
 function activityTimestampMs(v){try{if(v&&typeof v.toMillis==='function')return v.toMillis();if(v&&Number.isFinite(Number(v.seconds)))return Number(v.seconds)*1000+Math.floor(Number(v.nanoseconds||0)/1e6)}catch(e){}return 0}
 async function safeLogActivity(category,action,summary,detail='',refKey=''){
   if(!user)return;
+  if(typeof isBossRole==='function'&&(isBossRole()||companyAccessIsBossUser(user)))return; /* 대표님 작업은 아영님 작업기록(activityLogs)에 쓰지 않는다 */
   try{
     const now=Date.now(),id='ACT_'+now+'_'+Math.random().toString(36).slice(2,8),data={category:category||'기타',action:action||'',summary:summary||'',detail:detail||'',refKey:refKey||'',activityDate:activityLocalYmd(now),createdAtMs:now,createdAt:firebase.firestore.FieldValue.serverTimestamp()};
     await userCol('activityLogs').doc(id).set(data);

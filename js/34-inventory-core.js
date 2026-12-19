@@ -273,7 +273,9 @@ function invAuthUser(){
 }
 function invIsCloud(){return invState.storageMode==='cloud'&&!!invState.uid&&!!(typeof db!=='undefined'&&db);}
 function invCloudCol(name){
-  const uid=invState.uid||((invAuthUser()||{}).uid||null);
+  /* 대표님 계정이면 소유자(아영님) UID 경로의 inventory* 컬렉션을 함께 사용한다. 소유자는 기존과 동일. */
+  const active=invAuthUser();
+  const uid=(typeof companyDataUidFor==='function'?companyDataUidFor(active):null)||invState.uid||((active||{}).uid||null);
   if(!uid)throw new Error('로그인이 필요합니다.');
   return db.collection('users').doc(uid).collection(name);
 }
