@@ -72,6 +72,16 @@ let invState = {
     search: '',
     filter: 'all',
     rowLimit: 400,
+    /* 현재고 보기 모드 · 기간 필터 · 세분화 필터 */
+    viewMode: 'size',          /* 'size' | 'style' | 'inbound' | 'sales' */
+    periodPreset: 'all',       /* 'all' | 'afterBase' | 'thisMonth' | '30d' | '7d' | 'custom' */
+    periodStart: '',           /* YYYY-MM-DD */
+    periodEnd: '',             /* YYYY-MM-DD */
+    filterStyle: '',
+    filterColor: '',
+    filterSize: '',
+    filterSeason: 'all',
+    styleOpen: {},
     packingPreview: null,
     packingParseError: '',
     packingStatus: '',

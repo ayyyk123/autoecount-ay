@@ -89,25 +89,210 @@ function invRenderStorageBadge(){
 function invOnBaseDataChanged(){invRenderActivePanel();}
 
 /* ── 현재고 화면 ── */
+const INV_CURRENT_VIEWS=[['size','사이즈별 현재고'],['style','품목코드별 합계'],['inbound','입고 내역(+)'],['sales','판매 내역(−)']];
+const INV_STATUS_OPTIONS=[['all','전체'],['inbound','입고 있음'],['sales','판매 있음'],['warehouse','창고 판매'],['store','매장 판매'],['order','발주 필요/임박'],['concentration','쏠림 경고'],['production','생산중 있음'],['soldout','품절/마이너스']];
+const INV_SEASON_OPTIONS=[['all','전체'],['allseason','사계절'],['winter','겨울'],['spring','봄'],['summer','여름'],['autumn','가을']];
+const INV_PERIOD_PRESETS=[['all','전체'],['afterBase','기준일 이후'],['thisMonth','이번 달'],['30d','최근 30일'],['7d','최근 7일']];
+function invCurrentViewLabel(mode){const f=INV_CURRENT_VIEWS.find(x=>x[0]===(mode||'size'));return f?f[1]:INV_CURRENT_VIEWS[0][1];}
+function invYmdFromMsLocal(ms){
+  const n=Number(ms);if(!n||!Number.isFinite(n))return '';
+  const d=new Date(n);if(Number.isNaN(d.getTime()))return '';
+  return `${d.getFullYear()}${invPad2(d.getMonth()+1)}${invPad2(d.getDate())}`;
+}
+function invCurrentPeriodRange(){
+  const ui=invState.ui||{};
+  const startYmd=invDashToYmd(ui.periodStart||'');
+  const endYmd=invDashToYmd(ui.periodEnd||'');
+  return {startYmd,endYmd,startDash:invYmdToDash(startYmd),endDash:invYmdToDash(endYmd),active:!!(startYmd||endYmd),preset:ui.periodPreset||'all'};
+}
+function invCurrentPeriodRangeFor(preset){
+  const today=invTodayYmd();
+  if(preset==='afterBase'){const b=invDashToYmd(invState.settings.baseDate)||today;return {start:invYmdToDash(b),end:invYmdToDash(today)};}
+  if(preset==='thisMonth')return {start:`${today.slice(0,4)}-${today.slice(4,6)}-01`,end:invYmdToDash(today)};
+  if(preset==='30d')return {start:invYmdToDash(invAddDaysYmd(today,-29)),end:invYmdToDash(today)};
+  if(preset==='7d')return {start:invYmdToDash(invAddDaysYmd(today,-6)),end:invYmdToDash(today)};
+  return {start:'',end:''};
+}
+function invPeriodPresetLabel(preset){
+  const f=INV_PERIOD_PRESETS.find(x=>x[0]===preset);
+  if(f)return f[1];
+  return preset==='custom'?'직접 설정':'전체';
+}
+function invDateInCurrentPeriod(ymd,pr){
+  const r=pr||invCurrentPeriodRange();
+  if(!r.active)return true;
+  const d=invDashToYmd(ymd||'');
+  if(!d)return false;
+  if(r.startYmd&&d<r.startYmd)return false;
+  if(r.endYmd&&d>r.endYmd)return false;
+  return true;
+}
+function invPeriodInvalidRange(pr){return !!(pr&&pr.startYmd&&pr.endYmd&&pr.startYmd>pr.endYmd);}
+function invRowMatchesStatus(r,status){
+  if(!status||status==='all')return true;
+  const rec=r.rec||{};
+  if(status==='inbound')return Number(r.inbound||0)!==0;
+  if(status==='sales')return Number(r.sales||0)!==0;
+  if(status==='warehouse')return Number(r.salesWarehouse||0)!==0;
+  if(status==='store')return Number(r.salesStore||0)!==0;
+  if(status==='order')return rec.type==='allseason'?!!rec.orderNow:(rec.urgency==='due'||rec.urgency==='soon');
+  if(status==='concentration')return !!rec.warnConcentration;
+  if(status==='production')return Number(r.inProduction||0)>0;
+  if(status==='soldout')return Number(r.current||0)<0||(Number(r.current||0)===0&&!!(r.base||r.inbound||r.sales||r.adjust||r.inProduction));
+  /* 예전 필터 값 호환 */
+  if(status==='negative')return Number(r.current||0)<0;
+  if(status==='zero')return Number(r.current||0)===0;
+  if(status==='seasonal')return rec.type==='seasonal';
+  if(status==='allseason')return rec.type==='allseason';
+  if(status==='activity')return !!(r.base||r.inbound||r.sales||r.adjust||r.inProduction);
+  return true;
+}
+function invRowMatchesSeason(r,season){
+  if(!season||season==='all')return true;
+  const rec=r.rec||{};
+  if(season==='allseason')return rec.type==='allseason';
+  if(INV_SEASON_KEYS.includes(season))return rec.type==='seasonal'&&rec.seasonKey===season;
+  return true;
+}
+function invRowMatchesCommonFilters(r){
+  const ui=invState.ui;
+  if(ui.filterStyle&&r.style!==invNormStyle(ui.filterStyle))return false;
+  if(ui.filterColor&&r.color!==invNormColor(ui.filterColor))return false;
+  if(ui.filterSize&&r.size!==invNormSize(ui.filterSize))return false;
+  if(!invRowMatchesStatus(r,ui.filter||'all'))return false;
+  if(!invRowMatchesSeason(r,ui.filterSeason||'all'))return false;
+  const tokens=invNormText(ui.search||'').split(' ').filter(Boolean);
+  if(tokens.length){
+    const hay=invNormText(`${r.style} ${r.color} ${r.size} ${(r.item&&r.item.name)||''} ${invKeyLabel(r.key)}`);
+    if(!tokens.every(t=>hay.includes(t)))return false;
+  }
+  return true;
+}
 function invGetFilteredRows(computed){
-  const q=invNormText(invState.ui.search);
-  const filter=invState.ui.filter||'all';
-  return computed.rows.filter(r=>{
-    if(q){
-      const hay=`${r.style} ${r.color} ${r.size} ${(r.item&&r.item.name)||''} ${invKeyLabel(r.key)}`.toUpperCase();
-      if(!hay.includes(q))return false;
+  return computed.rows.filter(r=>invRowMatchesCommonFilters(r)).sort((a,b)=>invCompareSku(a.key,b.key));
+}
+function invRecordMatchesCommonFilters(rec,extraHay){
+  const ui=invState.ui;
+  if(ui.filterStyle&&rec.style!==invNormStyle(ui.filterStyle))return false;
+  if(ui.filterColor&&rec.color!==invNormColor(ui.filterColor))return false;
+  if(ui.filterSize&&rec.size!==invNormSize(ui.filterSize))return false;
+  if(rec.row){
+    if(!invRowMatchesStatus(rec.row,ui.filter||'all'))return false;
+    if(!invRowMatchesSeason(rec.row,ui.filterSeason||'all'))return false;
+  }else{
+    if((ui.filter||'all')!=='all'||(ui.filterSeason||'all')!=='all')return false;
+  }
+  const tokens=invNormText(ui.search||'').split(' ').filter(Boolean);
+  if(tokens.length){
+    const hay=invNormText(`${rec.style} ${rec.color} ${rec.size} ${extraHay||''}`);
+    if(!tokens.every(t=>hay.includes(t)))return false;
+  }
+  return true;
+}
+/* 패킹리스트 입고 행(기간·필터 적용 전 원본 목록) */
+function invGetInboundRecords(computed){
+  const rowByKey=new Map(((computed&&computed.rows)||[]).map(r=>[r.key,r]));
+  const out=[];
+  for(const pl of invState.packingLists||[]){
+    const sailYmd=invDashToYmd(pl.sailingDate);
+    const invYmd=invDashToYmd(pl.invoiceDate);
+    const dateYmd=sailYmd||invYmd||invYmdFromMsLocal(pl.confirmedAtMs);
+    for(const l of pl.lines||[]){
+      const key=l.key||invSkuKey(l.style,l.color,l.size);
+      const p=invParseKey(key);
+      const style=l.style?invNormStyle(l.style):p.style;
+      const color=l.color?invNormColor(l.color):p.color;
+      const size=l.size?invNormSize(l.size):p.size;
+      const qty=Number(l.qty||0);
+      if(!qty)continue;
+      out.push({dateYmd,dateDash:invYmdToDash(dateYmd),invoiceNo:norm(pl.invoiceNo)||norm(pl.id||''),invoiceDate:invYmdToDash(invYmd),sailingDate:invYmdToDash(sailYmd),style,color,size,qty,key,packingId:pl.id||'',row:rowByKey.get(key)||null});
     }
-    if(filter==='all')return true;
-    const rec=r.rec||{};
-    if(filter==='order')return rec.type==='allseason'?!!rec.orderNow:(rec.urgency==='due'||rec.urgency==='soon');
-    if(filter==='concentration')return !!rec.warnConcentration;
-    if(filter==='negative')return r.current<0;
-    if(filter==='zero')return r.current===0;
-    if(filter==='seasonal')return rec.type==='seasonal';
-    if(filter==='allseason')return rec.type==='allseason';
-    if(filter==='activity')return !!(r.base||r.inbound||r.sales||r.adjust||r.inProduction);
-    return true;
-  }).sort((a,b)=>invCompareSku(a.key,b.key));
+  }
+  return out;
+}
+function invGetFilteredInbound(computed){
+  const pr=invCurrentPeriodRange();
+  return invGetInboundRecords(computed).filter(x=>invDateInCurrentPeriod(x.dateYmd,pr)&&invRecordMatchesCommonFilters(x,`${x.invoiceNo} ${x.invoiceDate||''} ${x.sailingDate||''} ${(x.row&&x.row.item&&x.row.item.name)||''}`))
+    .sort((a,b)=>String(b.dateYmd||'').localeCompare(String(a.dateYmd||''))||String(a.invoiceNo).localeCompare(String(b.invoiceNo),'ko',{numeric:true})||invCompareSku(a.key,b.key));
+}
+/* 현재 판매 행(기준일 이후 차감된 판매만) */
+function invGetSalesRecords(computed){
+  const rowByKey=new Map(((computed&&computed.rows)||[]).map(r=>[r.key,r]));
+  const out=[];
+  for(const s of (computed&&computed.matchedSales)||[]){
+    if(s.deducted===false)continue;
+    const key=s.key||invSkuKey(s.style,s.color,s.size);
+    const qty=Number(s.qty||0);
+    if(!qty)continue;
+    out.push({dateYmd:invDashToYmd(s.d),dateDash:invYmdToDash(invDashToYmd(s.d)),loc:s.loc==='store'?'store':'warehouse',cust:norm(s.cust)||'(거래처 미상)',style:s.style,color:s.color,size:s.size,qty,key,rawName:norm(s.rawName),via:s.via||'',row:rowByKey.get(key)||null});
+  }
+  return out;
+}
+function invGetFilteredSales(computed){
+  const pr=invCurrentPeriodRange();
+  return invGetSalesRecords(computed).filter(x=>invDateInCurrentPeriod(x.dateYmd,pr)&&invRecordMatchesCommonFilters(x,`${x.cust||''} ${x.rawName||''} ${(x.row&&x.row.item&&x.row.item.name)||''}`))
+    .sort((a,b)=>String(b.dateYmd||'').localeCompare(String(a.dateYmd||''))||invCompareSku(a.key,b.key)||String(a.cust).localeCompare(String(b.cust),'ko')||String(a.loc).localeCompare(String(b.loc)));
+}
+function invCurrentFilterOptions(computed){
+  const styles=new Set(),colors=new Set(),sizes=new Set();
+  for(const r of computed.rows||[]){if(r.style)styles.add(r.style);if(r.color)colors.add(r.color);if(r.size)sizes.add(r.size);}
+  return {
+    styles:[...styles].sort((a,b)=>String(a).localeCompare(String(b),'ko',{numeric:true})),
+    colors:[...colors].sort((a,b)=>String(a).localeCompare(String(b),'ko',{numeric:true})),
+    sizes:[...sizes].sort((a,b)=>invSizeOrder(a)-invSizeOrder(b)||String(a).localeCompare(String(b),'ko',{numeric:true}))
+  };
+}
+function invOptionsAllHtml(values,selected,allLabel){
+  let html=`<option value="" ${!selected?'selected':''}>${invEsc(allLabel||'전체')}</option>`;
+  for(const v of values)html+=`<option value="${invEscAttr(v)}" ${selected===v?'selected':''}>${invEsc(v)}</option>`;
+  return html;
+}
+function invOptionsPairHtml(pairs,selected){
+  return pairs.map(([v,l])=>`<option value="${invEscAttr(v)}" ${selected===v?'selected':''}>${invEsc(l)}</option>`).join('');
+}
+function invSkuBadgesHtml(r){
+  const rec=r.rec||{};
+  const badges=[];
+  if(r.current<0)badges.push(invBadge('재고 음수','bad'));
+  else if(r.current===0&&(r.base||r.inbound||r.sales||r.adjust||r.inProduction))badges.push(invBadge('품절','muted'));
+  if(rec.type==='seasonal'){
+    if(rec.urgency==='due')badges.push(invBadge(`${rec.seasonLabel} 발주 시기 지남`,'bad'));
+    else if(rec.urgency==='soon')badges.push(invBadge(`${rec.seasonLabel} 발주 임박 D-${rec.dday}`,'bad'));
+    else badges.push(invBadge(`${rec.seasonLabel} 발주 ${rec.orderYmd?invYmdToDash(rec.orderYmd):''}`,'muted'));
+  }else if(rec.type==='allseason'&&rec.orderNow){
+    badges.push(invBadge('지금 발주 필요','bad'));
+  }
+  if(rec.warnConcentration)badges.push(invBadge(`쏠림 ${invFmtPct(rec.sharePct,0)} · ${rec.topVendor}`,'warn'));
+  if(r.inProduction>0)badges.push(invBadge(`생산중 ${invFmtNum(r.inProduction)}`,'info'));
+  return badges.join(' ')||'<span class="inv-muted">—</span>';
+}
+function invSkuCellsHtml(r,includeStyle){
+  let cells='';
+  if(includeStyle)cells+=`<td><b>${invEsc(r.style)}</b></td>`;
+  cells+=`<td>${invEsc(r.color)}</td><td>${invEsc(r.size)}</td>
+    <td class="inv-num">${invFmtNum(r.base)}</td>
+    <td class="inv-num inv-pos">${r.inbound?invFmtNum(r.inbound):''}</td>
+    <td class="inv-num inv-neg">${r.sales?invFmtNum(r.sales):''}</td>
+    <td class="inv-num">${r.salesWarehouse?invFmtNum(r.salesWarehouse):''}</td>
+    <td class="inv-num">${r.salesStore?invFmtNum(r.salesStore):''}</td>
+    <td class="inv-num ${r.adjust<0?'inv-neg':(r.adjust>0?'inv-pos':'')}">${r.adjust?invFmtSigned(r.adjust):''}</td>
+    <td class="inv-num">${r.inProduction?invFmtNum(r.inProduction):''}</td>
+    <td class="inv-num inv-current-cell"><b>${invFmtNum(r.current)}</b></td>
+    <td class="inv-status-cell">${invSkuBadgesHtml(r)}</td>`;
+  return cells;
+}
+function invBuildStyleGroups(rows){
+  const map=new Map();
+  for(const r of rows){
+    const style=r.style||'';
+    if(!map.has(style))map.set(style,{style,rows:[],colors:new Set(),sizes:new Set(),base:0,inbound:0,sales:0,salesWarehouse:0,salesStore:0,adjust:0,inProduction:0,current:0});
+    const g=map.get(style);
+    g.rows.push(r);
+    if(r.color)g.colors.add(r.color);
+    if(r.size)g.sizes.add(r.size);
+    g.base+=r.base;g.inbound+=r.inbound;g.sales+=r.sales;g.salesWarehouse+=r.salesWarehouse;g.salesStore+=r.salesStore;g.adjust+=r.adjust;g.inProduction+=r.inProduction;g.current+=r.current;
+  }
+  return [...map.values()].sort((a,b)=>String(a.style).localeCompare(String(b.style),'ko',{numeric:true}));
 }
 function invRenderCurrentPanel(){
   const host=document.getElementById('invPanelCurrent');
@@ -115,11 +300,14 @@ function invRenderCurrentPanel(){
   const computed=invGetComputed();
   const {stock,rec}=computed;
   const t=stock.totals;
-  const rows=invGetFilteredRows(computed);
   const baseDate=invDashToYmd(computed.settings.baseDate);
   const salesSummary=(stock.matchedSales||[]).filter(x=>x.deducted!==false);
   const sW=salesSummary.filter(x=>x.loc==='warehouse').reduce((s,x)=>s+x.qty,0);
   const sS=salesSummary.filter(x=>x.loc==='store').reduce((s,x)=>s+x.qty,0);
+  const ui=invState.ui;
+  const mode=ui.viewMode||'size';
+  const opts=invCurrentFilterOptions(computed);
+  const pr=invCurrentPeriodRange();
   let html='';
   html+=`<div class="inv-kpi-grid">
     ${invKpiCard('기초재고 기준일',baseDate?invYmdToDash(baseDate):'미설정',baseDate?'이 날짜(당일 포함) 이후 판매만 차감':'기초재고 · 매칭규칙에서 설정',baseDate?'':'warn')}
@@ -134,15 +322,37 @@ function invRenderCurrentPanel(){
     ${invKpiCard('거래처 쏠림 경고',invFmtNum(rec.counts.concentrationWarnings),`임계값 ${invFmtPct(computed.settings.concentrationPct,0)} 이상`,rec.counts.concentrationWarnings?'warn':'')}
   </div>`;
   html+=`<div class="inv-card inv-current-controls">
-    <div class="inv-toolbar">
-      <input id="invCurrentSearch" class="inv-search" type="text" placeholder="품목코드 · 컬러 · 사이즈 · 품목명 검색" value="${invEscAttr(invState.ui.search)}" oninput="invOnCurrentSearch(this.value)">
-      <select id="invCurrentFilter" onchange="invOnCurrentFilter(this.value)">
-        ${[['all','전체'],['order','발주 필요·임박'],['concentration','쏠림 경고'],['negative','재고 음수'],['zero','품절(0)'],['seasonal','계절상품'],['allseason','사계절상품'],['activity','기초·입고·판매 있는 SKU']].map(([v,l])=>`<option value="${v}" ${invState.ui.filter===v?'selected':''}>${l}</option>`).join('')}
-      </select>
-      <button type="button" class="btn light inv-btn-sm" onclick="invExportCurrentStock()">현재고 엑셀 저장</button>
-      <button type="button" class="btn light inv-btn-sm" onclick="invSwitchSubTab('packing')">패킹리스트(+)</button>
-      <button type="button" class="btn light inv-btn-sm" onclick="invSwitchSubTab('base')">기초·매칭</button>
+    <div class="inv-mode-bar">
+      <div class="inv-seg" role="tablist" aria-label="현재고 보기 모드">
+        ${INV_CURRENT_VIEWS.map(([v,l])=>`<button type="button" class="inv-seg-btn ${mode===v?'active':''}" data-inv-view="${v}" role="tab" aria-selected="${mode===v}" onclick="invSetCurrentView('${v}')">${invEsc(l)}</button>`).join('')}
+      </div>
+      <div class="inv-mode-actions">
+        <button type="button" class="btn light inv-btn-sm inv-export-btn" id="invCurrentExportBtn" onclick="invExportCurrentStock()">${invEsc(invCurrentViewLabel(mode))} 엑셀 저장</button>
+        <button type="button" class="btn light inv-btn-sm" onclick="invSwitchSubTab('packing')">패킹리스트(+)</button>
+        <button type="button" class="btn light inv-btn-sm" onclick="invSwitchSubTab('base')">기초·매칭</button>
+      </div>
     </div>
+    <div class="inv-filter-row inv-filter-period-row">
+      <div class="inv-filter-field inv-filter-preset">
+        <small>기간 빠른 선택</small>
+        <div class="inv-period-btns">
+          ${INV_PERIOD_PRESETS.map(([v,l])=>`<button type="button" class="inv-period-btn ${pr.preset===v?'active':''}" data-inv-period="${v}" onclick="invSetPeriodPreset('${v}')">${invEsc(l)}</button>`).join('')}
+        </div>
+      </div>
+      <label class="inv-filter-field inv-filter-date"><small>시작일</small><input type="date" id="invPeriodStart" value="${invEscAttr(ui.periodStart||'')}" onchange="invOnPeriodInput('start',this.value)"></label>
+      <label class="inv-filter-field inv-filter-date"><small>종료일</small><input type="date" id="invPeriodEnd" value="${invEscAttr(ui.periodEnd||'')}" onchange="invOnPeriodInput('end',this.value)"></label>
+      <span class="inv-chip inv-period-chip">${pr.active?`${invEsc(pr.startDash||'처음')} ~ ${invEsc(pr.endDash||'오늘')}`:'전체 기간'}</span>
+    </div>
+    <div class="inv-filter-row inv-filter-detail-row">
+      <label class="inv-filter-field"><small>품목코드</small><select id="invFilterStyle" onchange="invOnCurrentSelect('filterStyle',this.value)">${invOptionsAllHtml(opts.styles,ui.filterStyle,'전체 품목코드')}</select></label>
+      <label class="inv-filter-field"><small>컬러</small><select id="invFilterColor" onchange="invOnCurrentSelect('filterColor',this.value)">${invOptionsAllHtml(opts.colors,ui.filterColor,'전체 컬러')}</select></label>
+      <label class="inv-filter-field"><small>사이즈</small><select id="invFilterSize" onchange="invOnCurrentSelect('filterSize',this.value)">${invOptionsAllHtml(opts.sizes,ui.filterSize,'전체 사이즈')}</select></label>
+      <label class="inv-filter-field"><small>상태</small><select id="invCurrentFilter" onchange="invOnCurrentSelect('filter',this.value)">${invOptionsPairHtml(INV_STATUS_OPTIONS,ui.filter||'all')}</select></label>
+      <label class="inv-filter-field"><small>시즌</small><select id="invFilterSeason" onchange="invOnCurrentSelect('filterSeason',this.value)">${invOptionsPairHtml(INV_SEASON_OPTIONS,ui.filterSeason||'all')}</select></label>
+      <label class="inv-filter-field inv-filter-keyword"><small>키워드 검색</small><input id="invCurrentSearch" class="inv-search" type="text" placeholder="품목코드 · 컬러 · 사이즈 · 인보이스 · 거래처" value="${invEscAttr(ui.search)}" oninput="invOnCurrentSearch(this.value)"></label>
+      <button type="button" class="btn light inv-btn-sm inv-filter-reset" id="invFilterReset" onclick="invResetCurrentFilters()">필터 초기화</button>
+    </div>
+    <div class="inv-filter-note inv-hint inv-small"><b>ⓘ 기간 필터는 입고·판매 조회용</b>이며, <b>현재고 잔액은 항상 누적 기준</b>(기초 + 누적 입고 − 누적 판매 + 실사조정)입니다. 기간을 바꿔도 현재고 숫자는 변하지 않습니다.</div>
     <div class="inv-muted inv-small">기준일 이후 판매 반영 <b>${invFmtNum(stock.filteredSalesCount)}행</b> (창고 ${invFmtNum(sW)}장 · 매장 ${invFmtNum(sS)}장) · 기준일 이전 제외 ${invFmtNum(stock.skippedBeforeBase)}행 · 매칭 안 됨 ${invFmtNum((stock.unmatched||[]).length)}종${(stock.unmatched||[]).length?` — <a href="javascript:void(0)" onclick="invSwitchSubTab('base')">매칭규칙에서 연결</a>`:''}</div>
     <div class="inv-hint inv-small">재고 수량은 <b>창고+매장 합산</b>, 판매량은 <b>창고 / 매장을 따로</b> 집계합니다. 현재고 = 기초 + 입고(+) − 판매(−) + 실사조정. 과거 시즌 판매 데이터는 이 계산에 전혀 섞이지 않습니다.</div>
   </div>
@@ -150,53 +360,193 @@ function invRenderCurrentPanel(){
   host.innerHTML=html;
   invRenderCurrentTable();
 }
+function invCurrentPeriodSummaryHtml(computed,o){
+  const pr=o.pr||invCurrentPeriodRange();
+  const mode=o.mode;
+  const periodText=pr.active?`${pr.startDash||'처음'} ~ ${pr.endDash||'오늘'}`:'전체 기간';
+  const presetLabel=invPeriodPresetLabel(pr.preset);
+  let html='<div id="invPeriodSummary" class="inv-period-summary">';
+  html+=`<span class="inv-chip">조회 기간</span><b>${invEsc(periodText)}</b><span class="inv-muted inv-small">(${pr.active?invEsc(presetLabel):'누적 전체'})</span>`;
+  if(invPeriodInvalidRange(pr))html+='<span class="inv-badge bad">시작일이 종료일보다 늦습니다</span>';
+  if(mode==='size'||mode==='style'){
+    const keyset=new Set((o.rows||[]).map(r=>r.key));
+    const inb=invGetInboundRecords(computed).filter(x=>invDateInCurrentPeriod(x.dateYmd,pr)&&keyset.has(x.key));
+    const sal=invGetSalesRecords(computed).filter(x=>invDateInCurrentPeriod(x.dateYmd,pr)&&keyset.has(x.key));
+    const inQty=inb.reduce((s,x)=>s+x.qty,0);
+    const salQty=sal.reduce((s,x)=>s+x.qty,0);
+    const w=sal.filter(x=>x.loc==='warehouse').reduce((s,x)=>s+x.qty,0);
+    const st=sal.filter(x=>x.loc==='store').reduce((s,x)=>s+x.qty,0);
+    html+=`<span>입고(+) <b class="inv-pos">${invFmtNum(inQty)}장</b> <span class="inv-muted inv-small">(${invFmtNum(new Set(inb.map(x=>x.invoiceNo)).size)}인보이스 · ${invFmtNum(inb.length)}행)</span></span>`;
+    html+=`<span>판매(−) <b class="inv-neg">${invFmtNum(salQty)}장</b> <span class="inv-muted inv-small">(창고 ${invFmtNum(w)} · 매장 ${invFmtNum(st)} · ${invFmtNum(sal.length)}행)</span></span>`;
+    html+=`<span class="inv-muted inv-small">표시 중 현재고 합계(누적) ${invFmtNum((o.rows||[]).reduce((s,r)=>s+r.current,0))}장</span>`;
+  }else if(mode==='inbound'){
+    const inb=o.inboundRows||[];
+    const qty=inb.reduce((s,x)=>s+x.qty,0);
+    const invoices=new Set(inb.map(x=>x.invoiceNo));
+    html+=`<span>입고(+) <b class="inv-pos">${invFmtNum(qty)}장</b> <span class="inv-muted inv-small">(${invFmtNum(invoices.size)}인보이스 · ${invFmtNum(inb.length)}행)</span></span>`;
+  }else{
+    const sal=o.salesRows||[];
+    const qty=sal.reduce((s,x)=>s+x.qty,0);
+    const w=sal.filter(x=>x.loc==='warehouse').reduce((s,x)=>s+x.qty,0);
+    const st=sal.filter(x=>x.loc==='store').reduce((s,x)=>s+x.qty,0);
+    html+=`<span>판매(−) <b class="inv-neg">${invFmtNum(qty)}장</b> <span class="inv-muted inv-small">(창고 ${invFmtNum(w)} · 매장 ${invFmtNum(st)} · ${invFmtNum(sal.length)}행)</span></span>`;
+  }
+  html+='</div>';
+  return html;
+}
+function invCurrentEmptyHtml(mode){
+  const pr=invCurrentPeriodRange();
+  if(invPeriodInvalidRange(pr))return `<div class="inv-empty">기간 설정을 확인해 주세요 — 시작일(${invEsc(pr.startDash)})이 종료일(${invEsc(pr.endDash)})보다 늦습니다.</div>`;
+  const msg=mode==='inbound'?'선택한 기간·조건에 입고 내역이 없습니다.':(mode==='sales'?'선택한 기간·조건에 판매 내역이 없습니다.':'조건에 맞는 재고 품목이 없습니다.');
+  const extra=mode==='size'||mode==='style'?' <b>기초재고 · 매칭규칙</b>에서 기초재고를 넣거나 <b>패킹리스트(+)</b>에서 입고를 올려 보세요.':'';
+  const reset=pr.active||invState.ui.search||invState.ui.filterStyle||invState.ui.filterColor||invState.ui.filterSize||(invState.ui.filter&&invState.ui.filter!=='all')||(invState.ui.filterSeason&&invState.ui.filterSeason!=='all')?' <b>필터 초기화</b>를 눌러 보세요.':'';
+  return `<div class="inv-empty">${msg}${extra}${reset}</div>`;
+}
+function invSizeTableHtml(rows,limit){
+  if(!rows.length)return invCurrentEmptyHtml('size');
+  const shown=rows.slice(0,limit);
+  let html=`<div class="inv-table-wrap inv-stock-wrap"><table class="inv-table inv-stock-table"><thead><tr>
+    <th>품목코드</th><th>컬러</th><th>사이즈</th>
+    <th class="inv-num">기초</th><th class="inv-num">입고(+)</th><th class="inv-num">판매(−)</th>
+    <th class="inv-num">창고 판매</th><th class="inv-num">매장 판매</th>
+    <th class="inv-num">실사조정</th><th class="inv-num">생산중</th><th class="inv-num">현재고</th><th>상태 · 발주</th>
+  </tr></thead><tbody>`;
+  for(const r of shown)html+=`<tr class="${r.current<0?'inv-row-bad':''}" data-key="${invEscAttr(r.key)}">${invSkuCellsHtml(r,true)}</tr>`;
+  html+=`</tbody></table></div>`;
+  if(rows.length>limit)html+=`<div class="inv-more"><span class="inv-muted">${invFmtNum(shown.length)} / ${invFmtNum(rows.length)}개 표시</span> <button type="button" class="btn light inv-btn-sm" onclick="invCurrentShowMore()">더 보기 (+200)</button></div>`;
+  html+=`<div class="inv-muted inv-small inv-table-note">총 ${invFmtNum(rows.length)}개 SKU 표시 중 · 현재고 합계(누적) ${invFmtNum(rows.reduce((s,r)=>s+r.current,0))}장 · 표의 입고(+)·판매(−)·현재고는 항상 누적 기준입니다.</div>`;
+  return html;
+}
+function invStyleTableHtml(rows,limit){
+  if(!rows.length)return invCurrentEmptyHtml('style');
+  const groups=invBuildStyleGroups(rows);
+  const open=invState.ui.styleOpen||{};
+  const shown=groups.slice(0,limit);
+  let html=`<div class="inv-table-wrap inv-stock-wrap"><table class="inv-table inv-stock-table inv-style-table"><thead><tr>
+    <th>품목코드</th><th class="inv-num">컬러 수</th><th class="inv-num">사이즈 수</th>
+    <th class="inv-num">기초</th><th class="inv-num">입고(+)</th><th class="inv-num">판매(−)</th>
+    <th class="inv-num">창고 판매</th><th class="inv-num">매장 판매</th>
+    <th class="inv-num">실사조정</th><th class="inv-num">생산중</th><th class="inv-num">현재고</th>
+  </tr></thead><tbody>`;
+  for(const g of shown){
+    const isOpen=!!open[g.style];
+    html+=`<tr class="inv-click-row inv-style-row ${isOpen?'inv-row-selected':''} ${g.current<0?'inv-row-bad':''}" data-inv-style="${invEscAttr(g.style)}" onclick="invToggleStyleGroup(this.dataset.invStyle)" title="클릭하면 하위 사이즈 목록 ${isOpen?'접기':'펼치기'}">
+      <td><span class="inv-caret">${isOpen?'▾':'▸'}</span><b>${invEsc(g.style)}</b> <span class="inv-muted inv-small">${invFmtNum(g.rows.length)} SKU</span></td>
+      <td class="inv-num">${invFmtNum(g.colors.size)}</td>
+      <td class="inv-num">${invFmtNum(g.sizes.size)}</td>
+      <td class="inv-num">${invFmtNum(g.base)}</td>
+      <td class="inv-num inv-pos">${g.inbound?invFmtNum(g.inbound):''}</td>
+      <td class="inv-num inv-neg">${g.sales?invFmtNum(g.sales):''}</td>
+      <td class="inv-num">${g.salesWarehouse?invFmtNum(g.salesWarehouse):''}</td>
+      <td class="inv-num">${g.salesStore?invFmtNum(g.salesStore):''}</td>
+      <td class="inv-num ${g.adjust<0?'inv-neg':(g.adjust>0?'inv-pos':'')}">${g.adjust?invFmtSigned(g.adjust):''}</td>
+      <td class="inv-num">${g.inProduction?invFmtNum(g.inProduction):''}</td>
+      <td class="inv-num inv-current-cell"><b>${invFmtNum(g.current)}</b></td>
+    </tr>`;
+    if(isOpen){
+      html+=`<tr class="inv-style-child"><td colspan="11"><div class="inv-style-child-box">
+        <div class="inv-muted inv-small inv-style-child-title">${invEsc(g.style)} 하위 사이즈 ${invFmtNum(g.rows.length)}개 · 표의 숫자는 항상 누적 기준</div>
+        <div class="inv-table-wrap"><table class="inv-table inv-small-table"><thead><tr>
+          <th>컬러</th><th>사이즈</th><th class="inv-num">기초</th><th class="inv-num">입고(+)</th><th class="inv-num">판매(−)</th>
+          <th class="inv-num">창고 판매</th><th class="inv-num">매장 판매</th><th class="inv-num">실사조정</th><th class="inv-num">생산중</th><th class="inv-num">현재고</th><th>상태 · 발주</th>
+        </tr></thead><tbody>
+          ${g.rows.map(r=>`<tr class="${r.current<0?'inv-row-bad':''}" data-key="${invEscAttr(r.key)}">${invSkuCellsHtml(r,false)}</tr>`).join('')}
+        </tbody></table></div></div></td></tr>`;
+    }
+  }
+  const tot={base:0,inbound:0,sales:0,salesWarehouse:0,salesStore:0,adjust:0,inProduction:0,current:0};
+  for(const g of groups)for(const k of Object.keys(tot))tot[k]+=g[k];
+  html+=`</tbody><tfoot><tr><td>합계 · ${invFmtNum(groups.length)}개 품목코드</td><td class="inv-num inv-muted">—</td><td class="inv-num inv-muted">—</td>
+    <td class="inv-num">${invFmtNum(tot.base)}</td><td class="inv-num inv-pos">${invFmtNum(tot.inbound)}</td><td class="inv-num inv-neg">${invFmtNum(tot.sales)}</td>
+    <td class="inv-num">${invFmtNum(tot.salesWarehouse)}</td><td class="inv-num">${invFmtNum(tot.salesStore)}</td>
+    <td class="inv-num">${invFmtSigned(tot.adjust)}</td><td class="inv-num">${invFmtNum(tot.inProduction)}</td>
+    <td class="inv-num inv-current-cell"><b>${invFmtNum(tot.current)}</b></td></tr></tfoot></table></div>`;
+  if(groups.length>limit)html+=`<div class="inv-more"><span class="inv-muted">${invFmtNum(shown.length)} / ${invFmtNum(groups.length)}개 품목코드 표시</span> <button type="button" class="btn light inv-btn-sm" onclick="invCurrentShowMore()">더 보기 (+200)</button></div>`;
+  html+=`<div class="inv-muted inv-small inv-table-note">총 ${invFmtNum(groups.length)}개 품목코드 · ${invFmtNum(rows.length)}개 SKU 표시 중 · 품목코드 행을 누르면 하위 사이즈 목록을 ${'펼치거나 접을 수'} 있어요. 표의 입고(+)·판매(−)·현재고는 항상 누적 기준입니다.</div>`;
+  return html;
+}
+function invInboundTableHtml(rows,limit){
+  if(!rows.length)return invCurrentEmptyHtml('inbound');
+  const shown=rows.slice(0,limit);
+  const qty=rows.reduce((s,x)=>s+x.qty,0);
+  let html=`<div class="inv-table-wrap inv-stock-wrap"><table class="inv-table inv-inbound-table"><thead><tr>
+    <th>입고/선적일</th><th>인보이스</th><th>품목코드</th><th>컬러</th><th>사이즈</th><th class="inv-num">수량</th>
+  </tr></thead><tbody>`;
+  for(const x of shown){
+    const sub=[];
+    if(x.invoiceDate&&x.invoiceDate!==x.dateDash)sub.push(`인보이스일 ${invEsc(x.invoiceDate)}`);
+    if(x.sailingDate&&x.sailingDate!==x.dateDash)sub.push(`선적일 ${invEsc(x.sailingDate)}`);
+    html+=`<tr>
+      <td>${x.dateDash?`<b>${invEsc(x.dateDash)}</b>`:'<span class="inv-muted">날짜 없음</span>'}${sub.length?`<div class="inv-muted inv-small">${sub.join(' · ')}</div>`:''}</td>
+      <td><b>${invEsc(x.invoiceNo||'—')}</b></td>
+      <td><b>${invEsc(x.style)}</b></td><td>${invEsc(x.color)}</td><td>${invEsc(x.size)}</td>
+      <td class="inv-num inv-pos"><b>${invFmtNum(x.qty)}</b></td>
+    </tr>`;
+  }
+  html+=`</tbody><tfoot><tr><td colspan="5">합계 · ${invFmtNum(rows.length)}행 · 인보이스 ${invFmtNum(new Set(rows.map(x=>x.invoiceNo)).size)}건</td><td class="inv-num inv-pos"><b>${invFmtNum(qty)}</b></td></tr></tfoot></table></div>`;
+  if(rows.length>limit)html+=`<div class="inv-more"><span class="inv-muted">${invFmtNum(shown.length)} / ${invFmtNum(rows.length)}행 표시</span> <button type="button" class="btn light inv-btn-sm" onclick="invCurrentShowMore()">더 보기 (+200)</button></div>`;
+  html+=`<div class="inv-muted inv-small inv-table-note">패킹리스트 입고 행 ${invFmtNum(rows.length)}개 · 합계 ${invFmtNum(qty)}장 · <b>입고/선적일</b>은 선적일(없으면 인보이스일) 기준으로 기간을 적용합니다.</div>`;
+  return html;
+}
+function invSalesTableHtml(rows,limit){
+  const computed=invGetComputed();
+  const unmatched=computed.stock.unmatched||[];
+  let html='';
+  if(rows.length){
+    const shown=rows.slice(0,limit);
+    const qty=rows.reduce((s,x)=>s+x.qty,0);
+    const w=rows.filter(x=>x.loc==='warehouse').reduce((s,x)=>s+x.qty,0);
+    const st=rows.filter(x=>x.loc==='store').reduce((s,x)=>s+x.qty,0);
+    html+=`<div class="inv-table-wrap inv-stock-wrap"><table class="inv-table inv-sales-table"><thead><tr>
+      <th>판매일</th><th>구분(창고/매장)</th><th>거래처</th><th>품목코드</th><th>컬러</th><th>사이즈</th><th class="inv-num">수량</th>
+    </tr></thead><tbody>`;
+    for(const x of shown){
+      const raw=(x.rawName&&invNormText(x.rawName)!==invNormText(x.style))?`<div class="inv-muted inv-small">판매 품목명: ${invEsc(x.rawName)}</div>`:'';
+      html+=`<tr>
+        <td><b>${invEsc(x.dateDash||'—')}</b></td>
+        <td>${x.loc==='store'?'<span class="inv-badge warn">매장</span>':'<span class="inv-badge info">창고</span>'}</td>
+        <td>${invEsc(x.cust||'(거래처 미상)')}</td>
+        <td><b>${invEsc(x.style)}</b>${raw}</td>
+        <td>${invEsc(x.color)}</td><td>${invEsc(x.size)}</td>
+        <td class="inv-num inv-neg"><b>${x.qty<0?invFmtSigned(x.qty):invFmtNum(x.qty)}</b></td>
+      </tr>`;
+    }
+    html+=`</tbody><tfoot><tr><td colspan="6">합계 · ${invFmtNum(rows.length)}행 · 창고 ${invFmtNum(w)}장 · 매장 ${invFmtNum(st)}장</td><td class="inv-num inv-neg"><b>${invFmtNum(qty)}</b></td></tr></tfoot></table></div>`;
+    if(rows.length>limit)html+=`<div class="inv-more"><span class="inv-muted">${invFmtNum(shown.length)} / ${invFmtNum(rows.length)}행 표시</span> <button type="button" class="btn light inv-btn-sm" onclick="invCurrentShowMore()">더 보기 (+200)</button></div>`;
+    html+=`<div class="inv-muted inv-small inv-table-note">현재고 차감에 반영된 판매만 표시합니다(기초재고 기준일 이후). 기준일 이전 제외 ${invFmtNum(computed.stock.skippedBeforeBase)}행.</div>`;
+  }else{
+    html+=invCurrentEmptyHtml('sales');
+  }
+  if(unmatched.length){
+    const uq=unmatched.reduce((s,u)=>s+Number(u.qty||0),0);
+    html+=`<div class="inv-alert warn inv-small">매칭 안 된 판매 품목 ${invFmtNum(unmatched.length)}종(${invFmtNum(uq)}장)은 품목코드가 없어 이 내역에 표시되지 않습니다. <a href="javascript:void(0)" onclick="invSwitchSubTab('base')">기초 · 매칭규칙에서 연결</a></div>`;
+  }
+  return html;
+}
 function invRenderCurrentTable(){
   const host=document.getElementById('invCurrentTableHost');
   if(!host)return;
   const computed=invGetComputed();
-  const all=invGetFilteredRows(computed);
+  const mode=invState.ui.viewMode||'size';
+  const pr=invCurrentPeriodRange();
   const limit=Math.max(50,Number(invState.ui.rowLimit||400));
-  const shown=all.slice(0,limit);
   let html='';
-  if(!all.length){
-    html=`<div class="inv-empty">조건에 맞는 재고 품목이 없습니다. <b>기초재고 · 매칭규칙</b>에서 기초재고를 넣거나 <b>패킹리스트(+)</b>에서 입고를 올려 보세요.</div>`;
+  if(mode==='style'){
+    const rows=invGetFilteredRows(computed);
+    html+=invCurrentPeriodSummaryHtml(computed,{mode,pr,rows});
+    html+=invStyleTableHtml(rows,limit);
+  }else if(mode==='inbound'){
+    const rows=invGetFilteredInbound(computed);
+    html+=invCurrentPeriodSummaryHtml(computed,{mode,pr,inboundRows:rows});
+    html+=invInboundTableHtml(rows,limit);
+  }else if(mode==='sales'){
+    const rows=invGetFilteredSales(computed);
+    html+=invCurrentPeriodSummaryHtml(computed,{mode,pr,salesRows:rows});
+    html+=invSalesTableHtml(rows,limit);
   }else{
-    html+=`<div class="inv-table-wrap inv-stock-wrap"><table class="inv-table inv-stock-table"><thead><tr>
-      <th>품목코드</th><th>컬러</th><th>사이즈</th>
-      <th class="inv-num">기초</th><th class="inv-num">입고(+)</th><th class="inv-num">판매(−)</th>
-      <th class="inv-num">창고 판매</th><th class="inv-num">매장 판매</th>
-      <th class="inv-num">실사조정</th><th class="inv-num">생산중</th><th class="inv-num">현재고</th><th>상태 · 발주</th>
-    </tr></thead><tbody>`;
-    for(const r of shown){
-      const rec=r.rec||{};
-      const badges=[];
-      if(r.current<0)badges.push(invBadge('재고 음수','bad'));
-      else if(r.current===0&&(r.base||r.inbound||r.sales||r.adjust||r.inProduction))badges.push(invBadge('품절','muted'));
-      if(rec.type==='seasonal'){
-        if(rec.urgency==='due')badges.push(invBadge(`${rec.seasonLabel} 발주 시기 지남`,'bad'));
-        else if(rec.urgency==='soon')badges.push(invBadge(`${rec.seasonLabel} 발주 임박 D-${rec.dday}`,'bad'));
-        else badges.push(invBadge(`${rec.seasonLabel} 발주 ${rec.orderYmd?invYmdToDash(rec.orderYmd):''}`,'muted'));
-      }else if(rec.type==='allseason'&&rec.orderNow){
-        badges.push(invBadge('지금 발주 필요','bad'));
-      }
-      if(rec.warnConcentration)badges.push(invBadge(`쏠림 ${invFmtPct(rec.sharePct,0)} · ${rec.topVendor}`,'warn'));
-      if(r.inProduction>0)badges.push(invBadge(`생산중 ${invFmtNum(r.inProduction)}`,'info'));
-      html+=`<tr class="${r.current<0?'inv-row-bad':''}">
-        <td><b>${invEsc(r.style)}</b></td><td>${invEsc(r.color)}</td><td>${invEsc(r.size)}</td>
-        <td class="inv-num">${invFmtNum(r.base)}</td>
-        <td class="inv-num inv-pos">${r.inbound?invFmtNum(r.inbound):''}</td>
-        <td class="inv-num inv-neg">${r.sales?invFmtNum(r.sales):''}</td>
-        <td class="inv-num">${r.salesWarehouse?invFmtNum(r.salesWarehouse):''}</td>
-        <td class="inv-num">${r.salesStore?invFmtNum(r.salesStore):''}</td>
-        <td class="inv-num ${r.adjust<0?'inv-neg':(r.adjust>0?'inv-pos':'')}">${r.adjust?invFmtSigned(r.adjust):''}</td>
-        <td class="inv-num">${r.inProduction?invFmtNum(r.inProduction):''}</td>
-        <td class="inv-num inv-current-cell"><b>${invFmtNum(r.current)}</b></td>
-        <td class="inv-status-cell">${badges.join(' ')||'<span class="inv-muted">—</span>'}</td>
-      </tr>`;
-    }
-    html+=`</tbody></table></div>`;
-    if(all.length>limit)html+=`<div class="inv-more"><span class="inv-muted">${invFmtNum(shown.length)} / ${invFmtNum(all.length)}개 표시</span> <button type="button" class="btn light inv-btn-sm" onclick="invCurrentShowMore()">더 보기 (+200)</button></div>`;
-    html+=`<div class="inv-muted inv-small inv-table-note">총 ${invFmtNum(all.length)}개 SKU 표시 중 · 현재고 합계 ${invFmtNum(all.reduce((s,r)=>s+r.current,0))}장</div>`;
+    const rows=invGetFilteredRows(computed);
+    html+=invCurrentPeriodSummaryHtml(computed,{mode:'size',pr,rows});
+    html+=invSizeTableHtml(rows,limit);
   }
   host.innerHTML=html;
 }
@@ -212,26 +562,107 @@ function invOnCurrentFilter(v){
   invState.ui.rowLimit=400;
   invRenderCurrentTable();
 }
+function invOnCurrentSelect(field,value){
+  if(field==='filterStyle'||field==='filterColor'||field==='filterSize')invState.ui[field]=value||'';
+  else if(field==='filterSeason')invState.ui.filterSeason=value||'all';
+  else if(field==='filter')invState.ui.filter=value||'all';
+  invState.ui.rowLimit=400;
+  invRenderCurrentTable();
+}
+function invSetCurrentView(v){
+  if(!INV_CURRENT_VIEWS.some(x=>x[0]===v))v='size';
+  invState.ui.viewMode=v;
+  invState.ui.rowLimit=400;
+  invRenderCurrentPanel();
+}
+function invSetPeriodPreset(preset){
+  if(!INV_PERIOD_PRESETS.some(x=>x[0]===preset))preset='all';
+  const rng=invCurrentPeriodRangeFor(preset);
+  invState.ui.periodPreset=preset;
+  invState.ui.periodStart=rng.start;
+  invState.ui.periodEnd=rng.end;
+  invState.ui.rowLimit=400;
+  if(preset==='afterBase'&&!invDashToYmd(invState.settings.baseDate))invSetBanner('기초재고 기준일이 아직 비어 있어 오늘부터로 기간을 잡았습니다. 기초재고 · 매칭규칙에서 기준일을 먼저 설정해 주세요.','info');
+  else invClearBanner();
+  invRenderCurrentPanel();
+}
+function invOnPeriodInput(which,value){
+  if(which==='start')invState.ui.periodStart=value||'';
+  else invState.ui.periodEnd=value||'';
+  invState.ui.periodPreset=(invState.ui.periodStart||invState.ui.periodEnd)?'custom':'all';
+  invState.ui.rowLimit=400;
+  invRenderCurrentPanel();
+}
+function invResetCurrentFilters(){
+  invState.ui.search='';
+  invState.ui.filter='all';
+  invState.ui.filterStyle='';invState.ui.filterColor='';invState.ui.filterSize='';invState.ui.filterSeason='all';
+  invState.ui.periodPreset='all';invState.ui.periodStart='';invState.ui.periodEnd='';
+  invState.ui.rowLimit=400;
+  invClearBanner();
+  invRenderCurrentPanel();
+}
 function invCurrentShowMore(){
   invState.ui.rowLimit=Number(invState.ui.rowLimit||400)+200;
   invRenderCurrentTable();
 }
+function invToggleStyleGroup(style){
+  if(!style)return;
+  const open={...(invState.ui.styleOpen||{})};
+  if(open[style])delete open[style];else open[style]=true;
+  invState.ui.styleOpen=open;
+  invRenderCurrentTable();
+}
+function invCurrentPeriodFileTag(pr){
+  if(!pr||!pr.active)return '전체';
+  return `${pr.startYmd||'처음'}-${pr.endYmd||'끝'}`;
+}
 function invExportCurrentStock(){
   try{
     const computed=invGetComputed();
-    const rows=[[ '품목코드','컬러','사이즈','기초','입고(+)','판매(-)','창고 판매','매장 판매','실사조정','생산중','현재고','구분','발주 권장일/상태','추천수량(전체)','주요거래처','쏠림%','제외 추천수량' ]];
-    for(const r of computed.rows.slice().sort((a,b)=>invCompareSku(a.key,b.key))){
-      const rec=r.rec||{};
-      rows.push([r.style,r.color,r.size,r.base,r.inbound,r.sales,r.salesWarehouse,r.salesStore,r.adjust,r.inProduction,r.current,
-        rec.type==='seasonal'?`계절(${rec.seasonLabel})`:(rec.type==='allseason'?'사계절':''),
-        rec.type==='seasonal'?`${rec.orderYmd||''} ${rec.urgency||''}`:(rec.orderNow?'지금 발주 필요':''),
-        rec.recommendAll==null?'':rec.recommendAll,rec.topVendor||'',rec.sharePct?Number(rec.sharePct.toFixed(1)):'',rec.recommendExcl==null?'':rec.recommendExcl]);
+    const mode=invState.ui.viewMode||'size';
+    const pr=invCurrentPeriodRange();
+    let aoa,cols,sheetName,fileName;
+    if(mode==='inbound'){
+      const list=invGetFilteredInbound(computed);
+      sheetName='입고 내역';
+      aoa=[['입고/선적일','인보이스','품목코드','컬러','사이즈','수량']];
+      for(const x of list)aoa.push([x.dateDash||'',x.invoiceNo||'',x.style,x.color,x.size,x.qty]);
+      cols=[{wch:13},{wch:14},{wch:12},{wch:14},{wch:7},{wch:9}];
+      fileName=`재고관리_입고내역_${invCurrentPeriodFileTag(pr)}_${invTodayYmd()}.xlsx`;
+    }else if(mode==='sales'){
+      const list=invGetFilteredSales(computed);
+      sheetName='판매 내역';
+      aoa=[['판매일','구분(창고/매장)','거래처','품목코드','컬러','사이즈','수량']];
+      for(const x of list)aoa.push([x.dateDash||'',x.loc==='store'?'매장':'창고',x.cust||'',x.style,x.color,x.size,x.qty]);
+      cols=[{wch:13},{wch:13},{wch:18},{wch:12},{wch:14},{wch:7},{wch:9}];
+      fileName=`재고관리_판매내역_${invCurrentPeriodFileTag(pr)}_${invTodayYmd()}.xlsx`;
+    }else if(mode==='style'){
+      const list=invBuildStyleGroups(invGetFilteredRows(computed));
+      sheetName='품목코드별 합계';
+      aoa=[['품목코드','컬러 수','사이즈 수','기초','입고(+)','판매(-)','창고 판매','매장 판매','실사조정','생산중','현재고']];
+      for(const g of list)aoa.push([g.style,g.colors.size,g.sizes.size,g.base,g.inbound,g.sales,g.salesWarehouse,g.salesStore,g.adjust,g.inProduction,g.current]);
+      cols=[{wch:14},{wch:8},{wch:8},{wch:8},{wch:9},{wch:9},{wch:9},{wch:9},{wch:9},{wch:8},{wch:9}];
+      fileName=`재고관리_품목코드별합계_${invTodayYmd()}.xlsx`;
+    }else{
+      const list=invGetFilteredRows(computed);
+      sheetName='사이즈별 현재고';
+      aoa=[['품목코드','컬러','사이즈','기초','입고(+)','판매(-)','창고 판매','매장 판매','실사조정','생산중','현재고','구분','발주 권장일/상태','추천수량(전체)','주요거래처','쏠림%','제외 추천수량']];
+      for(const r of list){
+        const rec=r.rec||{};
+        aoa.push([r.style,r.color,r.size,r.base,r.inbound,r.sales,r.salesWarehouse,r.salesStore,r.adjust,r.inProduction,r.current,
+          rec.type==='seasonal'?`계절(${rec.seasonLabel})`:(rec.type==='allseason'?'사계절':''),
+          rec.type==='seasonal'?`${rec.orderYmd||''} ${rec.urgency||''}`:(rec.orderNow?'지금 발주 필요':''),
+          rec.recommendAll==null?'':rec.recommendAll,rec.topVendor||'',rec.sharePct?Number(rec.sharePct.toFixed(1)):'',rec.recommendExcl==null?'':rec.recommendExcl]);
+      }
+      cols=[{wch:12},{wch:12},{wch:7},{wch:8},{wch:9},{wch:9},{wch:9},{wch:9},{wch:9},{wch:8},{wch:9},{wch:12},{wch:20},{wch:12},{wch:16},{wch:8},{wch:12}];
+      fileName=`재고관리_사이즈별현재고_${invTodayYmd()}.xlsx`;
     }
-    const ws=XLSX.utils.aoa_to_sheet(rows);
-    ws['!cols']=[{wch:12},{wch:12},{wch:7},{wch:8},{wch:9},{wch:9},{wch:9},{wch:9},{wch:9},{wch:8},{wch:9},{wch:12},{wch:20},{wch:12},{wch:16},{wch:8},{wch:12}];
+    const ws=XLSX.utils.aoa_to_sheet(aoa);
+    ws['!cols']=cols;
     const wb=XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb,ws,'현재고');
-    XLSX.writeFile(wb,`재고관리_현재고_${invTodayYmd()}.xlsx`);
+    XLSX.utils.book_append_sheet(wb,ws,sheetName);
+    XLSX.writeFile(wb,fileName);
   }catch(e){invSetBanner('현재고 엑셀 저장 실패: '+(e.message||e),'bad');}
 }
 
