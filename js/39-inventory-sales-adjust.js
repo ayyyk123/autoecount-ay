@@ -17,6 +17,149 @@ function invAdjSnapHtml(o,emptyText){
   if(o.size)parts.push(invEsc(o.size));
   return `${parts.join(' · ')} <span class="inv-muted">× ${invFmtNum(o.qty)} · ${invFmtNum(o.amount)}원</span>`;
 }
+/* ── 매출변환 작업(job)에서 해당 날짜·채널의 변환된 판매 행 자동 읽기 (읽기 전용) ──
+   · 재고관리 [매출변환 판매 불러오기](invSyncSalesFromJobs)와 똑같은 규칙을 재사용한다.
+     1) 로컬 IndexedDB 매출변환 작업: 원본 장끼 파일이 있으면 invParseSalesWorkbook 으로 파싱,
+        없으면 job.state.salesRows + salesRowMeta(저장된 변환 판매행)에서 행을 뽑는다.
+     2) 그 밖(클라우드 작업만 있는 경우): job.fileRefs 의 jangki 원본을 내려받아 같은 파서로 파싱.
+   · 파싱 결과는 invAggregateSalesByKey 로 집계해 재고관리 판매행과 같은 모양으로 맞춘다.
+   · 원본 job · inventorySales 는 절대 수정/삭제하지 않는다. 이 브라우저 메모리 캐시에만 둔다. */
+const invAdjJobSalesCache=new Map(); /* key=jobId|dateYmd|loc -> {status:'loading'|'ready'|'error',rows,error,stamp,uid,date,loc} */
+function invAdjJobSalesKey(jobId,dateYmd,loc){return `${String(jobId)}|${dateYmd}|${loc||''}`;}
+function invAdjJobStamp(jobId){
+  try{
+    const j=(typeof jobCache!=='undefined'?jobCache:[]).find(x=>x&&String(x.id)===String(jobId));
+    if(j&&(j.updatedAtMs||j.updatedAt))return String(j.updatedAtMs||j.updatedAt);
+  }catch(e){}
+  return '';
+}
+function invAdjHasInventorySalesRows(dateYmd,loc){
+  for(const r of (invState.salesRows||[])){
+    if(!r)continue;
+    if(invDashToYmd(r.d||r.date||'')!==dateYmd)continue;
+    const rl=r.loc==='store'?'store':'warehouse';
+    if(loc&&rl!==loc)continue;
+    return true;
+  }
+  return false;
+}
+function invAdjRecordsFromStoredSalesRows(rows,rowMeta,dateYmd,loc){
+  /* invSyncSalesFromJobs 의 '저장된 판매행' 변환과 같은 규칙 */
+  const out=[];const meta=rowMeta||[];
+  for(let i=0;i<(rows||[]).length;i++){
+    const r=rows[i]||[];const m=meta[i]||{};
+    const d=invParseDateCell(r[0]);
+    if(!d||(dateYmd&&d!==dateYmd))continue;
+    const rowLoc=m.loc==='store'?'store':'warehouse';
+    if(loc&&rowLoc!==loc)continue;
+    const qty=Number(r[11]||0);if(!qty)continue;
+    const amtStored=(Number(r[14]||0)+Number(r[15]||0))||(Number(r[12]||0)*qty);
+    out.push({d,loc:rowLoc,name:norm(r[8]),color:'',size:norm(r[10]),qty,cust:norm(m.cust||r[2]),amt:amtStored});
+  }
+  return out;
+}
+async function invAdjParseJangkiFiles(items){
+  const records=[];
+  for(const it of items||[]){
+    const f=it&&it.file?it.file:it;
+    const name=(it&&it.name)||(f&&f.name)||'';
+    if(!f)continue;
+    try{
+      const buf=await f.arrayBuffer();
+      const wb=XLSX.read(new Uint8Array(buf),{type:'array'});
+      const parsed=invParseSalesWorkbook(wb,{fileName:name});
+      records.push(...parsed.records);
+    }catch(e){console.warn('매출변환 원본 파일 파싱 실패',name,e);}
+  }
+  return records;
+}
+async function invAdjLoadJobSalesRows(jobId,dateYmd,loc){
+  let records=[],agg=[];
+  /* 1) 이 브라우저 IndexedDB의 매출변환 작업 — invSyncSalesFromJobs 와 같은 우선순위 */
+  let localJob=null;
+  try{
+    if(typeof localGetAllJobs==='function'){
+      const all=await localGetAllJobs();
+      localJob=(all||[]).find(j=>j&&String(j.id)===String(jobId))||null;
+    }
+  }catch(e){console.warn('로컬 매출변환 작업 조회 실패',e);}
+  if(localJob){
+    const files=[...(localJob.files&&localJob.files.jangki||[])];
+    if(files.length)records=await invAdjParseJangkiFiles(files);
+    else records=invAdjRecordsFromStoredSalesRows((localJob.state&&localJob.state.salesRows)||[],(localJob.state&&localJob.state.salesRowMeta)||[],dateYmd,loc);
+    if(records.length)agg=invAggregateSalesByKey(records);
+  }
+  /* 2) 지금 열려 있는(활성) 매출변환 작업의 현재 변환 결과 */
+  if(!agg.length&&typeof activeJobId!=='undefined'&&String(activeJobId)===String(jobId)&&typeof state!=='undefined'&&Array.isArray(state.salesRows)&&state.salesRows.length){
+    records=invAdjRecordsFromStoredSalesRows(state.salesRows,state.salesRowMeta||[],dateYmd,loc);
+    if(records.length)agg=invAggregateSalesByKey(records);
+  }
+  /* 3) Firebase 작업 원본(jangki)을 내려받아 파싱 — invSyncSalesFromJobs 클라우드 경로와 동일 */
+  if(!agg.length){
+    let j=null;
+    try{j=(typeof jobCache!=='undefined'?jobCache:[]).find(x=>x&&String(x.id)===String(jobId))||null;}catch(e){}
+    if(!j&&typeof getCloudJob==='function'){try{j=await getCloudJob(jobId);}catch(e){}}
+    const refs=((j&&j.fileRefs)||[]).filter(r=>r&&r.kind==='jangki');
+    if(refs.length&&typeof downloadJobFile==='function'){
+      const items=[];
+      for(const ref of refs){
+        try{
+          const f=await downloadJobFile(jobId,ref);
+          if(f)items.push({file:f,name:ref.name||f.name||''});
+        }catch(e){console.warn('Firebase 매출변환 파일 내려받기 실패',jobId,ref.name,e);}
+      }
+      if(items.length){records=await invAdjParseJangkiFiles(items);if(records.length)agg=invAggregateSalesByKey(records);}
+    }
+  }
+  return agg.filter(r=>r&&r.d===dateYmd&&(!loc||r.loc===loc));
+}
+function invAdjEnsureJobSalesRows(jobId,dateYmd,loc){
+  const jid=String(jobId||'');
+  if(!jid||!dateYmd)return null;
+  const key=invAdjJobSalesKey(jid,dateYmd,loc);
+  const stamp=invAdjJobStamp(jid);
+  const uid=(typeof invState!=='undefined'&&invState)?(invState.uid||''):'';
+  const cur=invAdjJobSalesCache.get(key);
+  if(cur&&cur.stamp===stamp&&cur.uid===uid)return cur;
+  const entry={status:'loading',rows:[],error:'',stamp,uid,date:dateYmd,loc:loc||''};
+  invAdjJobSalesCache.set(key,entry);
+  invAdjLoadJobSalesRows(jid,dateYmd,loc).then(rows=>{
+    if(invAdjJobSalesCache.get(key)!==entry)return;
+    entry.status='ready';entry.rows=rows||[];entry.error='';
+    try{invRefreshSalesAdjustUI();}catch(e){}
+  }).catch(e=>{
+    if(invAdjJobSalesCache.get(key)!==entry)return;
+    entry.status='error';entry.rows=[];entry.error=(e&&e.message)||String(e||'');
+    try{invRefreshSalesAdjustUI();}catch(e2){}
+  });
+  return entry;
+}
+function invAdjDerivedJobSalesRows(baseRows){
+  /* 패널에서 읽어 둔 매출변환 작업 판매행 — 재고관리 판매(inventorySales)에 아직 없는 날짜·채널만 */
+  const out=[];
+  if(!invAdjJobSalesCache.size)return out;
+  const covered=new Set();
+  const uid=(typeof invState!=='undefined'&&invState)?(invState.uid||''):'';
+  for(const r of (baseRows||[])){
+    if(!r)continue;
+    const d=invDashToYmd(r.d||r.date||'');
+    if(!d)continue;
+    covered.add(`${d}|${r.loc==='store'?'store':'warehouse'}`);
+  }
+  for(const entry of invAdjJobSalesCache.values()){
+    if(!entry||entry.status!=='ready'||!(entry.rows||[]).length)continue;
+    if((entry.uid||'')!==uid)continue;
+    if(covered.has(`${entry.date}|${entry.loc||'warehouse'}`))continue;
+    out.push(...entry.rows);
+  }
+  return out;
+}
+function invAdjAllSalesRowsForAdjust(){
+  /* 재고관리 판매행(inventorySales) + 아직 불러오지 않은 날짜의 매출변환 작업 판매행(읽기 전용) */
+  const base=(typeof invState!=='undefined'&&invState&&invState.salesRows)||[];
+  const extra=invAdjDerivedJobSalesRows(base);
+  return extra.length?base.concat(extra):base;
+}
 function invAdjDatalistsHtml(){
   let html='';
   try{
@@ -24,7 +167,7 @@ function invAdjDatalistsHtml(){
     const styles=[...catalog.styles.keys()].sort((a,b)=>String(a).localeCompare(String(b),'ko',{numeric:true}));
     const colors=[...new Set([...(catalog.colorsAll||[])])].sort((a,b)=>String(a).localeCompare(String(b),'ko'));
     const sizes=[...new Set([...(catalog.sizesAll||[])])].sort((a,b)=>invSizeOrder(a)-invSizeOrder(b));
-    const custs=[...new Set((invState.salesRows||[]).map(r=>norm(r.cust)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko'));
+    const custs=[...new Set((invAdjAllSalesRowsForAdjust()||[]).map(r=>norm(r.cust)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko'));
     html+=`<datalist id="invAdjStyleList">${styles.map(v=>`<option value="${invEscAttr(v)}"></option>`).join('')}</datalist>`;
     html+=`<datalist id="invAdjColorList">${colors.map(v=>`<option value="${invEscAttr(v)}"></option>`).join('')}</datalist>`;
     html+=`<datalist id="invAdjSizeList">${sizes.map(v=>`<option value="${invEscAttr(v)}"></option>`).join('')}</datalist>`;
@@ -44,7 +187,7 @@ function invAdjResolveMatchRow(row,catalog){
 function invAdjDisplayColor(row,m){return row.color||(m&&m.matched&&m.color?m.color:'');}
 function invAdjDisplaySize(row,m){return row.size||(m&&m.matched&&m.size?m.size:'');}
 function invAdjMatchLabel(catalog,row,m){
-  if(!catalog)return '';
+  if(!catalog||!catalog.styles||!catalog.styles.size)return ''; /* 재고 SKU(기초·입고·발주 등)가 아예 없으면 매칭 경고를 띄우지 않는다 */
   try{
     m=m||invAdjResolveMatchRow(row,catalog);
     if(!m.matched)return '<span class="inv-neg">⚠ 매칭 안 됨(재고 미반영)</span>';
@@ -66,15 +209,30 @@ function invAdjHistoryHtml(adjs){
   h+=`</tbody></table></div><div class="inv-hint inv-small">보정 기록은 <b>inventorySalesAdjustments</b>(원본 + 보정 오버레이)에만 저장되며, 매출변환 원본 작업(jobs)과 원본 정산 금액은 그대로 보존됩니다.</div></div>`;
   return h;
 }
-function invSalesDatePanelInnerHtml(dateArg,locArg,mountId,closable){
+function invSalesDatePanelInnerHtml(dateArg,locArg,mountId,closable,jobId){
   const dateYmd=invDashToYmd(dateArg);
   if(!dateYmd)return '';
   if(!invState.loaded)return '<div class="inv-empty">재고관리 자료 불러오는 중…</div>';
   const dateDash=invYmdToDash(dateYmd);
   const loc=locArg==='store'?'store':(locArg==='warehouse'?'warehouse':'');
+  const jid=String(jobId||'');
   const ui=invState.ui||{};
+  /* 매출변환 작업 패널: 재고관리 판매(inventorySales)에 같은 날짜·채널 행이 있으면 그것 우선(중복 없음),
+     없으면 그 작업(job)에서 변환된 판매 행을 읽어 표시한다(읽기 전용 캐시 · 원본 job 불변). */
+  let baseRows=null,jobEntry=null;
+  const jobSource=!!jid&&!invAdjHasInventorySalesRows(dateYmd,loc);
+  if(jobSource){
+    jobEntry=invAdjEnsureJobSalesRows(jid,dateYmd,loc);
+    if(jobEntry&&jobEntry.status==='ready')baseRows=jobEntry.rows||[];
+  }else{
+    baseRows=invState.salesRows||[];
+  }
+  const jobLoading=jobSource&&(!jobEntry||jobEntry.status==='loading');
+  const jobError=jobSource&&!!jobEntry&&jobEntry.status==='error';
   let allRows=[];
-  try{allRows=InvCalc.applySalesAdjustments(invState.salesRows||[],invState.salesAdjustments||[]);}catch(e){console.warn('매출 보정 계산 오류',e);}
+  if(baseRows){
+    try{allRows=InvCalc.applySalesAdjustments(baseRows,invState.salesAdjustments||[]);}catch(e){console.warn('매출 보정 계산 오류',e);}
+  }
   const dayRows=allRows.filter(r=>r.d===dateYmd);
   const rows=dayRows.filter(r=>!loc||r.loc===loc);
   const adjs=(invState.salesAdjustments||[]).filter(a=>invDashToYmd(a.date)===dateYmd)
@@ -101,13 +259,19 @@ function invSalesDatePanelInnerHtml(dateArg,locArg,mountId,closable){
   for(const e of custEntries)e.g.sort((a,b)=>String(a.loc).localeCompare(String(b.loc))||invCompareSku(invSkuKey(a.name,a.color,a.size),invSkuKey(b.name,b.color,b.size))||String(a.name).localeCompare(String(b.name),'ko',{numeric:true}));
 
   let html='';
+  const headStats=jobLoading
+    ?`<span class="inv-chip">불러오는 중…</span>`
+    :`<span class="inv-chip">${invFmtNum(rows.length)}행 · 수량 ${invFmtNum(qty)}</span>
+      <span class="inv-chip inv-adj-amt">금액 ${invFmtNum(amt)}원</span>
+      ${loc===''?`<span class="inv-muted inv-small">창고 ${invFmtNum(wAmt)}원 · 매장 ${invFmtNum(stAmt)}원</span>`:''}
+      ${adjs.length?`<span class="inv-badge warn">보정됨 ${adjs.length}건</span>`:'<span class="inv-badge ok">원본 그대로</span>'}`;
+  const adjNote=jobSource
+    ?'매출변환 작업의 변환된 판매 행을 자동으로 읽어 표시합니다(읽기 전용 · 원본 작업 불변). 기본 표시는 <b>수정 후 값</b>이고, 수정·추가·삭제는 재고관리 보정(<b>inventorySalesAdjustments</b>)에만 저장되어 재고 판매(−)·현재고·분석에 바로 반영됩니다.'
+    :'거래처별 매출 목록 — 기본 표시는 <b>수정 후 값(원본 + 보정 적용)</b>입니다. 재고의 판매(−)·현재고·분석에 즉시 반영되고, 원본 매출변환 데이터는 바뀌지 않습니다.';
   html+=`<div class="inv-adj-head">
     <div class="inv-adj-title">
       <b>📅 ${invEsc(dateDash)} 매출 내역${loc?` · ${loc==='store'?'매장':'창고'}`:''}</b>
-      <span class="inv-chip">${invFmtNum(rows.length)}행 · 수량 ${invFmtNum(qty)}</span>
-      <span class="inv-chip inv-adj-amt">금액 ${invFmtNum(amt)}원</span>
-      ${loc===''?`<span class="inv-muted inv-small">창고 ${invFmtNum(wAmt)}원 · 매장 ${invFmtNum(stAmt)}원</span>`:''}
-      ${adjs.length?`<span class="inv-badge warn">보정됨 ${adjs.length}건</span>`:'<span class="inv-badge ok">원본 그대로</span>'}
+      ${headStats}
     </div>
     <div class="inv-adj-actions">
       <button type="button" class="btn inv-btn-sm" id="invAdjAddBtn" onclick="invSalesAdjOpenAdd('${invEscAttr(dateYmd)}','${invEscAttr(loc)}',this.closest('[data-inv-adj-mount]').id)">+ 매출 수동 추가</button>
@@ -115,7 +279,7 @@ function invSalesDatePanelInnerHtml(dateArg,locArg,mountId,closable){
       ${closable?`<button type="button" class="btn light inv-btn-sm" onclick="invCloseSalesDatePanel()">닫기</button>`:''}
     </div>
   </div>
-  <div class="inv-muted inv-small inv-adj-note">거래처별 매출 목록 — 기본 표시는 <b>수정 후 값(원본 + 보정 적용)</b>입니다. 재고의 판매(−)·현재고·분석에 즉시 반영되고, 원본 매출변환 데이터는 바뀌지 않습니다.</div>
+  <div class="inv-muted inv-small inv-adj-note">${adjNote}</div>
   <div class="inv-inline-status inv-adj-status ${ui.salesAdjStatus?'':'hidden'}">${invEsc(ui.salesAdjStatus||'')}</div>
   ${beforeBase?`<div class="inv-alert info inv-small">기초재고 기준일(${invEsc(invYmdToDash(baseDate))}) 이전 날짜라 현재고 차감에는 반영되지 않습니다. (보정 기록은 저장됩니다)</div>`:''}`;
   html+=invAdjDatalistsHtml();
@@ -143,9 +307,20 @@ function invSalesDatePanelInnerHtml(dateArg,locArg,mountId,closable){
   }
 
   if(!rows.length){
-    const noneMsg=dayRows.length?'':(invState.salesRows&&invState.salesRows.length?'':' 재고관리 판매 데이터가 아직 비어 있어요 — <b>기초재고 · 매칭규칙</b> 탭에서 “매출변환 판매 불러오기”나 판매 엑셀 업로드로 먼저 불러와 주세요.');
-    if(!dayRows.length&&adjs.some(a=>a.action==='delete'))html+=`<div class="inv-empty">이 날짜의 매출이 모두 삭제(보정)되어 표시할 행이 없습니다. [수정 기록]에서 보정을 취소하면 되돌아옵니다.</div>`;
-    else html+=`<div class="inv-empty">이 날짜${loc?`(${loc==='store'?'매장':'창고'})`:''}에 표시할 매출 행이 없습니다.${noneMsg} <b>+ 매출 수동 추가</b>로 직접 매출을 더할 수 있습니다.</div>`;
+    if(jobLoading){
+      html+=`<div class="inv-empty">매출변환 작업에서 ${invEsc(dateDash)} 판매 행을 불러오는 중…</div>`;
+    }else if(jobError){
+      html+=`<div class="inv-empty">매출변환 작업의 판매 행을 불러오지 못했습니다.${jobEntry&&jobEntry.error?` <span class="inv-muted inv-small">(${invEsc(jobEntry.error)})</span>`:''} <b>+ 매출 수동 추가</b>로 직접 매출을 더할 수 있습니다.</div>`;
+    }else if(!dayRows.length&&adjs.some(a=>a.action==='delete')){
+      html+=`<div class="inv-empty">이 날짜의 매출이 모두 삭제(보정)되어 표시할 행이 없습니다. [수정 기록]에서 보정을 취소하면 되돌아옵니다.</div>`;
+    }else if(dayRows.length){
+      html+=`<div class="inv-empty">이 날짜${loc?`(${loc==='store'?'매장':'창고'})`:''}에 표시할 매출 행이 없습니다. <b>+ 매출 수동 추가</b>로 직접 매출을 더할 수 있습니다.</div>`;
+    }else if(jobSource){
+      html+=`<div class="inv-empty">이 날짜에 변환된 매출 내역이 없습니다. <b>+ 매출 수동 추가</b>로 직접 매출을 더할 수 있습니다.</div>`;
+    }else{
+      const noneMsg=(invState.salesRows&&invState.salesRows.length)?'':' 재고관리 판매 데이터가 아직 비어 있어요 — <b>기초재고 · 매칭규칙</b> 탭에서 “매출변환 판매 불러오기”나 판매 엑셀 업로드로 먼저 불러와 주세요.';
+      html+=`<div class="inv-empty">이 날짜${loc?`(${loc==='store'?'매장':'창고'})`:''}에 변환된 매출 내역이 없습니다.${noneMsg} <b>+ 매출 수동 추가</b>로 직접 매출을 더할 수 있습니다.</div>`;
+    }
   }else{
     html+=`<div class="inv-table-wrap inv-adj-wrap"><table class="inv-table inv-adj-table"><thead><tr>
       <th>구분(창고/매장)</th><th>거래처명</th><th>품목</th><th>컬러</th><th>사이즈</th><th class="inv-num">수량</th><th class="inv-num">금액</th><th>관리</th>
@@ -202,12 +377,13 @@ function invSalesDatePanelInnerHtml(dateArg,locArg,mountId,closable){
   if(historyOpen)html+=invAdjHistoryHtml(adjs);
   return html;
 }
-function invSalesDatePanelHtml(date,loc,mountId,closable){
+function invSalesDatePanelHtml(date,loc,mountId,closable,jobId){
   const d=invDashToYmd(date);
   if(!d)return '';
   const locKey=loc==='store'?'store':(loc==='warehouse'?'warehouse':'');
+  const jid=String(jobId||'');
   invEnsureInventoryLoadedForAdjust();
-  return `<div class="inv-sales-adj-card"${mountId?` id="${invEscAttr(mountId)}"`:''} data-inv-adj-mount="1" data-inv-adj-date="${invEscAttr(d)}" data-inv-adj-loc="${invEscAttr(locKey)}" data-inv-adj-close="${closable?'1':'0'}"><div class="inv-adj-inner">${invSalesDatePanelInnerHtml(d,locKey,mountId||'',!!closable)}</div></div>`;
+  return `<div class="inv-sales-adj-card"${mountId?` id="${invEscAttr(mountId)}"`:''} data-inv-adj-mount="1" data-inv-adj-date="${invEscAttr(d)}" data-inv-adj-loc="${invEscAttr(locKey)}" data-inv-adj-close="${closable?'1':'0'}"${jid?` data-inv-adj-job="${invEscAttr(jid)}"`:''}><div class="inv-adj-inner">${invSalesDatePanelInnerHtml(d,locKey,mountId||'',!!closable,jid)}</div></div>`;
 }
 let invAdjLoadPromise=null;
 function invEnsureInventoryLoadedForAdjust(){
@@ -221,9 +397,10 @@ function invRenderAdjMounts(){
     const date=el.dataset.invAdjDate||'';
     const loc=el.dataset.invAdjLoc||'';
     const closable=el.dataset.invAdjClose==='1';
+    const jobId=el.dataset.invAdjJob||'';
     const inner=el.querySelector('.inv-adj-inner');
     if(!inner)continue;
-    inner.innerHTML=invSalesDatePanelInnerHtml(date,loc,el.id||'',closable);
+    inner.innerHTML=invSalesDatePanelInnerHtml(date,loc,el.id||'',closable,jobId);
   }
 }
 function invRefreshSalesAdjustUI(){
@@ -296,7 +473,7 @@ function invSalesAdjToggleHistory(){
 async function invSalesAdjSaveEdit(targetKey){
   const key=String(targetKey||'');
   let cur=null;
-  try{cur=InvCalc.applySalesAdjustments(invState.salesRows||[],invState.salesAdjustments||[]).find(r=>r.origKey===key);}catch(e){}
+  try{cur=InvCalc.applySalesAdjustments(invAdjAllSalesRowsForAdjust(),invState.salesAdjustments||[]).find(r=>r.origKey===key);}catch(e){}
   if(!cur){invSalesAdjSetStatus('⚠ 수정할 행을 찾지 못했습니다. 패널을 다시 열어 주세요.');invRefreshSalesAdjustUI();return;}
   const val=id=>{const el=document.getElementById(id);return el?el.value:'';};
   const style=norm(val('invAdjEditStyle')).toUpperCase().replace(/\s+/g,'');
@@ -346,7 +523,7 @@ async function invSalesAdjSaveEdit(targetKey){
 async function invSalesAdjDeleteRow(targetKey){
   const key=String(targetKey||'');
   let cur=null;
-  try{cur=InvCalc.applySalesAdjustments(invState.salesRows||[],invState.salesAdjustments||[]).find(r=>r.origKey===key);}catch(e){}
+  try{cur=InvCalc.applySalesAdjustments(invAdjAllSalesRowsForAdjust(),invState.salesAdjustments||[]).find(r=>r.origKey===key);}catch(e){}
   if(!cur){invSalesAdjSetStatus('⚠ 삭제할 행을 찾지 못했습니다. 패널을 다시 열어 주세요.');invRefreshSalesAdjustUI();return;}
   const label=`${invYmdToDash(cur.d)} · ${cur.loc==='store'?'매장':'창고'} · ${cur.cust||'(거래처 미상)'} · ${cur.name} ${cur.color} ${cur.size} × ${invFmtNum(cur.qty)} · ${invFmtNum(cur.amt)}원`;
   if(typeof confirm==='function'&&!confirm(`이 매출 행을 삭제(보정)할까요?\n${label}\n\n재고 판매(−)에서도 빠지고 현재고는 그만큼 되돌아갑니다.\n원본 데이터는 그대로 보존되고 [수정 기록]에서 취소할 수 있습니다.`))return;

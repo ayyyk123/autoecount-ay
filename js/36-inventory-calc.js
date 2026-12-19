@@ -723,10 +723,18 @@ window.InvCalc={
 };
 /* 화면용: 현재 전역 상태로 계산한 결과 한 묶음 */
 function invStateLikeFromGlobal(){
+  /* 판매행 = 재고관리 판매(inventorySales) + 매출변환 작업 패널에서 자동으로 읽어 둔 판매행(아직 불러오지 않은 날짜·채널만, 읽기 전용) */
+  let salesRows=invState.salesRows;
+  try{
+    if(typeof invAdjAllSalesRowsForAdjust==='function'){
+      const all=invAdjAllSalesRowsForAdjust();
+      if(all&&all!==salesRows)salesRows=all;
+    }
+  }catch(e){}
   return {
     settings:invState.settings,items:invState.items,base:invState.base,
     packingLists:invState.packingLists,orders:invState.orders,counts:invState.counts,
-    matchRules:invState.matchRules,salesRows:invState.salesRows,salesAdjustments:invState.salesAdjustments||[],historyRows:invState.historyRows
+    matchRules:invState.matchRules,salesRows,salesAdjustments:invState.salesAdjustments||[],historyRows:invState.historyRows
   };
 }
 function invGetComputed(asOf){
