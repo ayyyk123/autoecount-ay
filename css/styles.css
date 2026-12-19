@@ -1060,8 +1060,18 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
 .inv-adj-form-grid .inv-filter-keyword{grid-column:span 2}
 .inv-adj-inline-form{margin:0}
 .inv-adj-table td,.inv-adj-table th{font-size:11px;vertical-align:middle}
-.inv-adj-table{min-width:820px}
+.inv-adj-table{min-width:860px}
 .inv-adj-cust-row td{background:#f1f5f9!important;font-size:12px}
+.inv-adj-cust-toggle{cursor:pointer}
+.inv-adj-cust-toggle:hover td{background:#e2e8f0!important}
+.inv-adj-cust-toggle:focus-visible td{outline:2px solid #6366f1;outline-offset:-2px}
+.inv-adj-cust-line{display:flex;gap:4px 8px;flex-wrap:wrap;align-items:center}
+.inv-adj-cust-arrow{display:inline-block;width:14px;text-align:center;color:#475569;font-weight:800;flex:0 0 auto}
+.inv-adj-cust-name{font-size:12.5px}
+.inv-adj-cust-meta{color:#64748b;font-size:11px}
+.inv-adj-cust-amts{margin-left:auto;display:flex;gap:2px 10px;flex-wrap:wrap;font-size:11px}
+.inv-adj-cust-amts .lab{color:#64748b}
+.inv-adj-cust-amts b{font-variant-numeric:tabular-nums}
 .inv-adj-edit-row>td{background:#f5f7ff!important;white-space:normal!important;padding:8px!important}
 .inv-adj-cell-actions{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
 .inv-adj-history .inv-table{min-width:860px}

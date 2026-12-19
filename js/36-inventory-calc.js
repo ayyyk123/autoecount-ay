@@ -231,17 +231,27 @@ function invSalesOrigKey(row){
   const loc=row.loc==='store'?'store':'warehouse';
   return `S|${d}|${loc}|${invNormText(row.name||'')}|${invNormColor(row.color||'')}|${invNormSize(row.size||'')}|${invNormText(row.cust||'')}`;
 }
+/* 판매 보정(수정·추가) 시 금액(공급가액)으로부터 부가세를 다시 계산한다.
+   · 원본 행은 장끼의 부가세 행에서 나온 vat 값을 그대로 유지하고, 수정으로 금액이 바뀔 때만 10% 반올림으로 다시 계산한다.
+   · 부가세가 없는 거래처(부가세 행이 없던 장끼)는 vatApplies=false → 부가세 0. */
+function invCalcVatForAmount(amt,applies){return applies?roundAway(Number(amt||0)*0.1):0;}
+function invCalcRowVatApplies(r){
+  if(r&&r.vatApplies!==undefined)return !!r.vatApplies;
+  return Number(r&&r.vat||0)!==0;
+}
 function invApplySalesAdjustments(salesRows,adjustments){
   const list=[];
   for(const r of salesRows||[]){
     if(!r)continue;
     const qty=Number(r.qty||0);
-    if(!qty)continue;
+    const baseAmt=Number(r.amt||0),baseVat=Number(r.vat||0);
+    /* 수량 0 이어도 금액·부가세가 남는 행(판매와 반품이 수량만 상쇄)은 합계 일치를 위해 유지 — 재고 차감은 수량 기준이라 0장 그대로 */
+    if(!qty&&!baseAmt&&!baseVat)continue;
     const d=invDashToYmd(r.d||r.date||'');
     list.push({
       d,loc:r.loc==='store'?'store':'warehouse',
       name:norm(r.name),color:norm(r.color),size:norm(r.size),qty,
-      cust:norm(r.cust),amt:Number(r.amt||0),
+      cust:norm(r.cust),amt:baseAmt,vat:baseVat,vatApplies:invCalcRowVatApplies(r),
       origKey:invSalesOrigKey(r),adjusted:false,addId:'',adjustIds:[]
     });
   }
@@ -252,26 +262,43 @@ function invApplySalesAdjustments(salesRows,adjustments){
       const af=a.after||{};
       const d=invDashToYmd(a.date||'');
       if(!d||!tk)continue;
+      const loc=a.channel==='store'?'store':'warehouse';
+      const cust=norm(a.customer||'');
+      const qty=Number(af.qty||0),amt=Number(af.amount||0);
+      const peers=list.filter(x=>x.d===d&&x.loc===loc&&x.cust===cust);
+      const anyVat=list.some(x=>x.vatApplies);
+      const applies=peers.length?peers.some(x=>x.vatApplies):anyVat;
       list.push({
-        d,loc:a.channel==='store'?'store':'warehouse',
+        d,loc,
         name:norm(af.style||af.name||''),color:norm(af.color||''),size:norm(af.size||''),
-        qty:Number(af.qty||0),amt:Number(af.amount||0),cust:norm(a.customer||''),
+        qty,amt,vat:invCalcVatForAmount(amt,applies),vatApplies:applies,cust,
         origKey:tk,adjusted:true,addId:tk,adjustIds:[a.id]
       });
     }else if(action==='edit'){
       const i=list.findIndex(x=>x.origKey===tk);
       if(i<0)continue;
       const cur=list[i],af=a.after||{};
+      const newD=invDashToYmd(a.date||cur.d)||cur.d;
+      const newLoc=a.channel==='store'?'store':(a.channel==='warehouse'?'warehouse':cur.loc);
+      const newAmt=Number(af.amount||0);
+      const newCust=norm(a.customer||cur.cust);
+      let applies=cur.vatApplies;
+      if(newCust!==cur.cust){
+        const peers=list.filter(x=>x!==cur&&x.d===newD&&x.loc===newLoc&&x.cust===newCust);
+        if(peers.length)applies=peers.some(x=>x.vatApplies);
+      }
+      const keepVat=(newAmt===Number(cur.amt||0)&&newCust===cur.cust);
+      const vat=keepVat?Number(cur.vat||0):invCalcVatForAmount(newAmt,applies);
       list[i]={
         ...cur,
-        d:invDashToYmd(a.date||cur.d)||cur.d,
-        loc:a.channel==='store'?'store':(a.channel==='warehouse'?'warehouse':cur.loc),
+        d:newD,
+        loc:newLoc,
         name:norm(af.style||af.name||''),
         color:norm(af.color||''),
         size:norm(af.size||''),
         qty:Number(af.qty||0),
-        amt:Number(af.amount||0),
-        cust:norm(a.customer||cur.cust),
+        amt:newAmt,vat,vatApplies:applies,
+        cust:newCust,
         adjusted:true,
         adjustIds:[...(cur.adjustIds||[]),a.id]
       };
