@@ -611,8 +611,10 @@ async function showJobSalesDetail(id,date,loc){
       <div><small>최종매출</small><b>${m(r.finalTotal)}원</b></div>
     </div>
     ${renderJobSpecialTickets(specialRows)}`;
-  /* 기존 세부금액·샘플·택배비·화물비 표시는 그대로 두고, 그 아래에 매출 보정(수정·추가·삭제) 섹션을 별도로 붙인다. */
+  /* 기존 세부금액·샘플·택배비·화물비 표시는 그대로 두고, 그 아래에 매출 보정(수정·추가·삭제) 섹션을 별도로 붙인다.
+     패널을 새로 열 때마다 거래처 세부내역은 기본 접힘으로 시작한다. */
   if(typeof invSalesDatePanelHtml==='function'){
+    if(typeof invSalesAdjResetOpen==='function')invSalesAdjResetOpen();
     box.innerHTML+=invSalesDatePanelHtml(date,loc,'invJobSalesAdjMount',false,id);
   }
 }
