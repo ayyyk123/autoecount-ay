@@ -574,7 +574,7 @@ setupPurchaseSlipCheck();
 
 const WORK_TAB_KEY='autoecount-ay-work-tab-v1';
 const SALES_SUB_TAB_KEY='autoecount-ay-sales-sub-tab-v1';
-const WORK_TABS=['sales','tax','expense','ar','rules','activity'];
+const WORK_TABS=['sales','tax','expense','ar','rules','activity','inventory'];
 const SALES_SUB_TABS=['daily','receipt','all'];
 // 메뉴 패널이 속한 최상위 탭과 매출변환 하위 탭
 const MENU_PANEL_WORK_TAB={taxInvoiceCheck:'tax',shinsangCompare:'tax',amountCompare:'tax',cashClose:'expense'};

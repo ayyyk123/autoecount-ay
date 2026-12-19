@@ -111,6 +111,10 @@
       작업기록
       <small>일자별 입력 · 변환 · 발급/취소 처리</small>
     </button>
+    <button id="inventoryWorkTabBtn" class="workTabBtn" type="button" data-work-tab="inventory" onclick="applyWorkTab('inventory',true)">
+      재고관리
+      <small>현재고 · 패킹리스트 · 실사 · 발주 · 분석</small>
+    </button>
   </div>
 
 
@@ -892,6 +896,33 @@
       </div>
     </div>
   </div>
+  <div id="inventoryWorkArea" class="inventoryWorkArea workTabHidden">
+    <div class="inv-hero">
+      <div>
+        <h2>재고관리</h2>
+        <p>품목·컬러·사이즈별 재고를 <b>기초재고</b>에서 시작해 <b>패킹리스트 입고(+)</b> · <b>매출변환 판매(−)</b> · <b>실사조정</b>으로 매일 계산합니다. 재고는 창고+매장 합산, 판매량은 창고/매장을 따로 집계하며, 과거 시즌 판매는 현재고에 섞지 않고 시즌 비교·거래처 분석·발주 추천에만 씁니다. 기존 탭·계산·저장 경로와는 분리된 <b>inventory* 전용 저장공간</b>을 씁니다.</p>
+      </div>
+      <div class="inv-hero-right">
+        <span id="invStorageBadge" class="inv-badge warn">로컬 미리보기 저장</span>
+        <span id="invLastSync" class="inv-muted">불러오는 중…</span>
+      </div>
+    </div>
+    <div id="invSubTabs" class="inv-subtabs">
+      <button type="button" class="inv-subtab active" data-inv-sub="current" onclick="invSwitchSubTab('current')">현재고<small>KPI · 재고표</small></button>
+      <button type="button" class="inv-subtab" data-inv-sub="base" onclick="invSwitchSubTab('base')">기초재고 · 매칭규칙<small>기준일 · 엑셀 · 예외 매칭</small></button>
+      <button type="button" class="inv-subtab" data-inv-sub="packing" onclick="invSwitchSubTab('packing')">패킹리스트(+)<small>R&amp;K 입고 · PKL 대조</small></button>
+      <button type="button" class="inv-subtab" data-inv-sub="count" onclick="invSwitchSubTab('count')">실재고조사<small>실사 차이 · 조정</small></button>
+      <button type="button" class="inv-subtab" data-inv-sub="order" onclick="invSwitchSubTab('order')">발주 · 생산중<small>추천 · 발주서 · 쏠림</small></button>
+      <button type="button" class="inv-subtab" data-inv-sub="analysis" onclick="invSwitchSubTab('analysis')">과거판매 · 분석<small>시즌 비교 · 거래처 증감</small></button>
+    </div>
+    <div id="invStatusBanner" class="inv-status hidden"></div>
+    <div id="invPanelCurrent" class="inv-panel"></div>
+    <div id="invPanelBase" class="inv-panel workTabHidden"></div>
+    <div id="invPanelPacking" class="inv-panel workTabHidden"></div>
+    <div id="invPanelCount" class="inv-panel workTabHidden"></div>
+    <div id="invPanelOrder" class="inv-panel workTabHidden"></div>
+    <div id="invPanelAnalysis" class="inv-panel workTabHidden"></div>
+  </div>
   <datalist id="itemChoices"></datalist><datalist id="customerChoices"></datalist>
 
   <div class="footer">Firebase에는 품목 기준정보, 최신 거래처 기준정보와 사용자 거래처/품목 매칭, VAT, 신상마켓 입금명 규칙을 저장합니다. 최신 거래처리스트를 업데이트하면 매출변환·월초 세금계산서 점검·거래처 비교에서 공통 사용합니다. 기존 학습 VAT 규칙도 자동변환에 사용하되, 이번 변환에서 자동 적용된 장끼는 별도 목록으로 보여줍니다. 검수 중인 판매내역/일별정산 원본과 작업 진행상태는 여러 PC에서 이어서 작업할 수 있도록 Firebase Firestore에 분할 저장합니다. 이 PC 브라우저에도 임시 캐시를 유지합니다.</div>
@@ -928,6 +959,11 @@
 <script src="js/29-ar-tools.js"></script>
 <script src="js/30-ar-excel.js"></script>
 <script src="js/31-ar-v453-v486.js"></script>
+<script src="js/34-inventory-core.js"></script>
+<script src="js/35-inventory-packing.js"></script>
+<script src="js/36-inventory-calc.js"></script>
+<script src="js/37-inventory-ui-core.js"></script>
+<script src="js/38-inventory-orders-ui.js"></script>
 <script src="js/32-init.js"></script>
 
 <!-- v4.88 장끼/이카운트 코드 중복 사용 결정창: 명시적 선택 전에는 저장하지 않음 -->

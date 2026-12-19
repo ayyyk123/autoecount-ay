@@ -12,6 +12,7 @@ setupBaseDataGroup();
 setupFixedTopCards();
 setupMenuSystem();
 setupWorkTabs();
+setupInventoryUI();
 setupRuleManager();
 setupActivityHistoryUI();
 setupInnerBoxCollapse();
