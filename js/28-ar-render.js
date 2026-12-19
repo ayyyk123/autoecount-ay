@@ -225,7 +225,7 @@ function arQueueActionWrite(code,patch){
   if(!user||!arState.activeWeek)return;
   const weekKey=arState.activeWeek,docKey=safeId(`${weekKey}|${code}`),queueKey=`${weekKey}|${code}`;
   arQueueFirestoreMerge(arActionWriteQueue,queueKey,
-    payload=>userCol('arWeekActions').doc(docKey).set({
+    payload=>arCol('arWeekActions').doc(docKey).set({
       weekKey,code,...payload,updatedAt:firebase.firestore.FieldValue.serverTimestamp()
     },{merge:true}),
     patch
@@ -235,7 +235,7 @@ function arQueueCustomerSettingWrite(code,patch){
   if(!user)return;
   const key=norm(code);
   arQueueFirestoreMerge(arCustomerWriteQueue,key,
-    payload=>userCol('arCustomerSettings').doc(arSafeCode(key)).set({
+    payload=>arCol('arCustomerSettings').doc(arSafeCode(key)).set({
       code:key,...payload,updatedAt:firebase.firestore.FieldValue.serverTimestamp()
     },{merge:true}),
     patch
@@ -316,8 +316,8 @@ arExportRowObject=function(r){
 };
 
 // 과거 주차 raw 데이터 읽기
-async function arLoadWeekRowsRaw(meta){if(!meta?.weekKey)return [];const snap=await userCol('arWeekChunks').where('weekKey','==',meta.weekKey).get(),version=String(meta.version||'');const docs=snap.docs.map(d=>d.data()).filter(x=>!version||String(x.version||'')===version).sort((a,b)=>Number(a.index||0)-Number(b.index||0));const out=[];for(const d of docs)out.push(...(d.rows||[]));return out;}
-async function arLoadWeekActionsRaw(weekKey){const m=new Map();if(!weekKey)return m;const snap=await userCol('arWeekActions').where('weekKey','==',weekKey).get();for(const d of snap.docs){const x=d.data()||{};m.set(norm(x.code),x)}return m;}
+async function arLoadWeekRowsRaw(meta){if(!meta?.weekKey)return [];const snap=await arCol('arWeekChunks').where('weekKey','==',meta.weekKey).get(),version=String(meta.version||'');const docs=snap.docs.map(d=>d.data()).filter(x=>!version||String(x.version||'')===version).sort((a,b)=>Number(a.index||0)-Number(b.index||0));const out=[];for(const d of docs)out.push(...(d.rows||[]));return out;}
+async function arLoadWeekActionsRaw(weekKey){const m=new Map();if(!weekKey)return m;const snap=await arCol('arWeekActions').where('weekKey','==',weekKey).get();for(const d of snap.docs){const x=d.data()||{};m.set(norm(x.code),x)}return m;}
 async function arPrepareWeeklyContext(runDate,rows){
   // 미완료 상태 이월은 가장 최근 정리기록을 기준으로 한다.
   // 이전 기록이 월요일 주간정리인지 현재기준 정리인지와 관계없이 노란 ★/출고X가 끝나지 않았다면 다음 정리로 넘긴다.
@@ -346,7 +346,7 @@ async function arPrepareWeeklyContext(runDate,rows){
   for(const r of rows)r.consecutiveWeeks=counts.get(norm(r.code))||1;
   return {rows,carryPatches};
 }
-async function arApplyCarryPatches(weekKey,patches){if(!patches?.length)return;const current=arState.actions;for(const {code,patch} of patches){const prev=current.get(norm(code))||{},next={...prev};if(patch.reviewStatus==='need'&&!prev.reviewStatus)Object.assign(next,{reviewStatus:'need',reviewedBalance:null,reviewReturnToList:false,reviewCompletedAtMs:null,reviewAutoCarry:true,reviewCarryFromWeek:patch.reviewCarryFromWeek});if(patch.shipStatus==='X'&&!prev.shipStatus)Object.assign(next,{shipStatus:'X',shipAutoCarry:true,shipCarryFromWeek:patch.shipCarryFromWeek});if(JSON.stringify(next)===JSON.stringify(prev))continue;next.weekKey=weekKey;next.code=norm(code);next.updatedAtMs=Date.now();current.set(norm(code),next);await userCol('arWeekActions').doc(safeId(`${weekKey}|${norm(code)}`)).set({...next,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});}refreshArWeekPayments();renderArAll();}
+async function arApplyCarryPatches(weekKey,patches){if(!patches?.length)return;const current=arState.actions;for(const {code,patch} of patches){const prev=current.get(norm(code))||{},next={...prev};if(patch.reviewStatus==='need'&&!prev.reviewStatus)Object.assign(next,{reviewStatus:'need',reviewedBalance:null,reviewReturnToList:false,reviewCompletedAtMs:null,reviewAutoCarry:true,reviewCarryFromWeek:patch.reviewCarryFromWeek});if(patch.shipStatus==='X'&&!prev.shipStatus)Object.assign(next,{shipStatus:'X',shipAutoCarry:true,shipCarryFromWeek:patch.shipCarryFromWeek});if(JSON.stringify(next)===JSON.stringify(prev))continue;next.weekKey=weekKey;next.code=norm(code);next.updatedAtMs=Date.now();current.set(norm(code),next);await arCol('arWeekActions').doc(safeId(`${weekKey}|${norm(code)}`)).set({...next,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});}refreshArWeekPayments();renderArAll();}
 
 // v4.84: 주간 결과 보관 최적화. 거래이력과 개인별 규칙은 삭제하지 않는다.
 // 과거 주차 스냅샷(arWeeks/arWeekChunks)만 정리하고,
@@ -366,8 +366,8 @@ async function arPruneSnapshotsV484(){
   let count=0;
   for(const w of plan.remove){
     // 오래된 결과의 임시/주차 메타만 정리. 수기 체크·날짜와 고객 규칙은 보존.
-    const snap=await userCol('arWeekChunks').where('weekKey','==',w.weekKey).get();
-    const refs=[...snap.docs.map(d=>d.ref),userCol('arWeeks').doc(safeId(w.weekKey))];
+    const snap=await arCol('arWeekChunks').where('weekKey','==',w.weekKey).get();
+    const refs=[...snap.docs.map(d=>d.ref),arCol('arWeeks').doc(safeId(w.weekKey))];
     for(let i=0;i<refs.length;i+=350){const batch=db.batch();for(const ref of refs.slice(i,i+350))batch.delete(ref);await batch.commit()}
     count++;
   }
@@ -376,7 +376,7 @@ async function arPruneSnapshotsV484(){
 }
 async function arPruneIfEnabledV484(){
   if(!user)return 0;
-  const snap=await userCol('settings').doc(AR_RETENTION_DOC_V484).get();
+  const snap=await arCol('settings').doc(AR_RETENTION_DOC_V484).get();
   if(!snap.exists||snap.data()?.enabled!==true)return 0;
   return arPruneSnapshotsV484();
 }
@@ -389,7 +389,7 @@ window.arCompactWeeksV484=async function(){
   arSetLoading(true,'지난 미수 정리결과 경량화 중…');
   try{
     const removed=await arPruneSnapshotsV484();
-    await userCol('settings').doc(AR_RETENTION_DOC_V484).set({enabled:true,keepWeekly:2,keepCurrent:1,updatedAtMs:Date.now(),updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
+    await arCol('settings').doc(AR_RETENTION_DOC_V484).set({enabled:true,keepWeekly:2,keepCurrent:1,updatedAtMs:Date.now(),updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
     if($('arRunStatus'))$('arRunStatus').textContent=`✓ 오래된 정리결과 ${removed}건 정리 완료 · 거래이력·규칙·수기날짜는 보존 · 이후 자동 경량화 적용`;
   }catch(e){alert('경량화 실패: '+(e.message||e))}finally{arSetLoading(false)}
 };

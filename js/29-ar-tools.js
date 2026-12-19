@@ -134,11 +134,11 @@ function arNormalizeTableLayout(x){
   if(!x||typeof x!=='object')return null;const srcOrder=Array.isArray(x.order)?x.order:[],order=srcOrder.filter(k=>AR_DEFAULT_COLUMN_ORDER.includes(k));for(const k of AR_DEFAULT_COLUMN_ORDER)if(!order.includes(k))order.push(k);const hidden=(Array.isArray(x.hidden)?x.hidden:[]).filter(k=>AR_DEFAULT_COLUMN_ORDER.includes(k));const widths={};for(const k of AR_DEFAULT_COLUMN_ORDER){const n=Number(x.widths?.[k]);if(Number.isFinite(n)&&n>=60&&n<=500)widths[k]=Math.round(n)}return {order,hidden,widths};
 }
 async function arLoadTablePresets(){
-  if(!user)return;try{const snap=await userCol('settings').doc('arTablePresets').get();const d=snap.exists?(snap.data()||{}):{};arTablePresets.preset1=arNormalizeTableLayout(d.preset1);arTablePresets.preset2=arNormalizeTableLayout(d.preset2)}catch(e){console.warn('미수 표 프리셋 불러오기 실패',e)}
+  if(!user)return;try{const snap=await arCol('settings').doc('arTablePresets').get();const d=snap.exists?(snap.data()||{}):{};arTablePresets.preset1=arNormalizeTableLayout(d.preset1);arTablePresets.preset2=arNormalizeTableLayout(d.preset2)}catch(e){console.warn('미수 표 프리셋 불러오기 실패',e)}
 }
 window.arSaveTablePreset=async function(slot){try{
   if(!user)throw new Error('로그인이 필요합니다.');const label=slot==='preset2'?'설정2':'설정1';if(!confirm(`${label}에 현재 열 순서 · 숨긴 항목 · 열 너비를 저장할까요?\n같은 계정으로 다른 PC에서도 불러올 수 있습니다.`))return;
-  const layout=arCurrentTableLayout(),payload={...layout,savedAtMs:Date.now()};arTablePresets[slot]=layout;await userCol('settings').doc('arTablePresets').set({[slot]:payload,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});alert(`${label} 저장 완료`);
+  const layout=arCurrentTableLayout(),payload={...layout,savedAtMs:Date.now()};arTablePresets[slot]=layout;await arCol('settings').doc('arTablePresets').set({[slot]:payload,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});alert(`${label} 저장 완료`);
 }catch(e){alert(e.message||e)}};
 window.arApplyTablePreset=async function(slot){try{
   const label=slot==='preset2'?'설정2':'설정1';if(!arTablePresets[slot]&&user)await arLoadTablePresets();const layout=arNormalizeTableLayout(arTablePresets[slot]);if(!layout)throw new Error(`${label}에 저장된 표 설정이 없습니다.`);
@@ -461,8 +461,8 @@ function arRememberOutstandingMemo(code,value,weekKey,atMs=Date.now()){
 async function arLoadOutstandingMemoHistory(){
   arState.outstandingMemoHistory=new Map();if(!user)return;
   let snap;
-  try{snap=await userCol('arWeekActions').where('manualOutstandingAtMs','>',0).get()}
-  catch(e){console.warn('미수시작일 수기값 전용조회 실패 · 전체 actions에서 보완',e);snap=await userCol('arWeekActions').get()}
+  try{snap=await arCol('arWeekActions').where('manualOutstandingAtMs','>',0).get()}
+  catch(e){console.warn('미수시작일 수기값 전용조회 실패 · 전체 actions에서 보완',e);snap=await arCol('arWeekActions').get()}
   for(const d of snap.docs){const x=d.data()||{},value=norm(x.manualOutstanding||'');if(!value)continue;arRememberOutstandingMemo(norm(x.code||''),value,norm(x.weekKey||''),Number(x.manualOutstandingAtMs||x.updatedAtMs||0))}
 }
 function arOutstandingHistoryOptions(code){

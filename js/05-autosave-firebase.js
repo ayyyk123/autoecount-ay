@@ -120,22 +120,37 @@ function initFirebase(){
     installFirestoreAutoSaveHooks();
     auth.onAuthStateChanged(async u=>{
       user=u||null;
+      appRole=null;
       updateAuthUI();
       if(user){
         setFirebaseSyncStatus('Firebase 데이터 불러오는 중…','loading');
         autoSaveTrackingSuspended=true;
         try{
-          await loadCloudData();
+          const role=(typeof resolveCompanyRole==='function')?await resolveCompanyRole(user):'default';
+          if(!user||user.uid!==u.uid)return;
+          appRole=role;
+          if(typeof applyCompanyRoleUI==='function')applyCompanyRoleUI();
+          if(role==='boss'){
+            /* Firestore companyConfig/access 로만 대표님 판별이 된 경우: 재고관리가 소유자 경로로 다시 읽도록 한다 */
+            if(typeof companyAccessBossListMatch==='function'&&!companyAccessBossListMatch(user,window.COMPANY_BOSS_EMAILS,window.COMPANY_BOSS_UIDS)){
+              try{if(typeof invState!=='undefined'){invState.loaded=false;invState.uid=null;if(typeof invHandleAuth==='function')invHandleAuth(user);}}catch(e){}
+            }
+            await loadBossCloudData();
+          }else{
+            await loadCloudData();
+          }
         }catch(e){
           cloud.ready=false;
           updateAuthUI();
           setFirebaseSyncStatus('Firebase 데이터 불러오기 실패 · 새로고침 또는 네트워크 확인','error');
           showError(e);
         }finally{
-          autoSaveTrackingSuspended=false;
+          autoSaveTrackingSuspended=appRole==='boss'; /* 대표님은 자동저장 시각 표시·기록 대상이 아님 */
         }
-        await loadAutoSaveMoment();
+        if(appRole!=='boss')await loadAutoSaveMoment();
       }else{
+        appRole=null;
+        if(typeof applyCompanyRoleUI==='function')applyCompanyRoleUI();
         resetCloud();
         await loadAutoSaveMoment();
       }

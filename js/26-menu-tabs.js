@@ -47,6 +47,8 @@ function openPanelTab(panel){
 }
 
 function applyWorkTab(tab,save=true){
+  /* 대표님 계정은 미수관리(ar) · 재고관리(inventory) 탭만 허용 — 직접 호출해도 다른 탭은 열리지 않는다 */
+  if(typeof companyTabAllowed==='function'&&!companyTabAllowed(tab))tab=typeof companyDefaultTab==='function'?companyDefaultTab():'inventory';
   tab=WORK_TABS.includes(tab)?tab:'sales';
   activeWorkTab=tab;
   document.querySelectorAll('[data-work-tab]').forEach(btn=>{

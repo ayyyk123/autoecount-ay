@@ -57,6 +57,7 @@ async function ensureWorkTabDataV453(tab){
 const _applyWorkTab453=applyWorkTab;
 applyWorkTab=function(tab,save=true){
   _applyWorkTab453(tab,save);
+  tab=activeWorkTab;
   if(user&&cloud.ready){
     ensureWorkTabDataV453(tab).catch(e=>{
       console.warn(`${tab} 탭 지연로딩 실패`,e);
@@ -210,7 +211,7 @@ const _saveArWeekBase459=saveArWeekBase;
 saveArWeekBase=async function(runDate,cutoff,rows,periodText='',mode='weekly'){
   const simple=arUseSimpleRuleDateV459(runDate,mode);if(simple)for(const r of rows||[]){r.simpleWeeklyV459=true;if(typeof r.v459TrackingEligible!=='boolean')r.v459TrackingEligible=false}
   await _saveArWeekBase459(runDate,cutoff,rows,periodText,mode);
-  if(simple&&user){const patch={simpleWeeklyV459:true,rulesVersion:'v4.61',rulesStartedAt:'2026-10-19',salesApplyIntervals:[],updatedAtMs:Date.now()};await userCol('arWeeks').doc(safeId(runDate)).set({...patch,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});arState.weekMeta={...(arState.weekMeta||{}),...patch};const idx=(arState.weeks||[]).findIndex(x=>String(x.weekKey||'')===String(runDate));if(idx>=0)arState.weeks[idx]={...arState.weeks[idx],...patch};refreshArWeekPayments();renderArAll()}
+  if(simple&&user){const patch={simpleWeeklyV459:true,rulesVersion:'v4.61',rulesStartedAt:'2026-10-19',salesApplyIntervals:[],updatedAtMs:Date.now()};await arCol('arWeeks').doc(safeId(runDate)).set({...patch,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});arState.weekMeta={...(arState.weekMeta||{}),...patch};const idx=(arState.weeks||[]).findIndex(x=>String(x.weekKey||'')===String(runDate));if(idx>=0)arState.weeks[idx]={...arState.weeks[idx],...patch};refreshArWeekPayments();renderArAll()}
 };
 
 syncArHistoryFromSelected=async function(salesFiles,paymentFiles){
@@ -222,7 +223,7 @@ syncArHistoryFromSelected=async function(salesFiles,paymentFiles){
 async function arV459RegisterSalesIntervals(intervals){
   const meta=arState.weekMeta||{};if(!meta.simpleWeeklyV459||!arState.activeWeek)return {registered:[],historyOnly:intervals||[]};
   const cutoff=ymd(meta.cutoff)||'',registered=[],historyOnly=[];for(const x of intervals||[]){const min=ymd(x.min),max=ymd(x.max);if(!min||!max)continue;if(cutoff&&min<cutoff)historyOnly.push({min,max});else registered.push({min,max})}
-  if(registered.length){const merged=arMergeIntervals([...(meta.salesApplyIntervals||[]),...registered]);arState.weekMeta={...meta,salesApplyIntervals:merged};await userCol('arWeeks').doc(safeId(arState.activeWeek)).set({salesApplyIntervals:merged,rulesVersion:'v4.61',updatedAtMs:Date.now(),updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});const idx=(arState.weeks||[]).findIndex(x=>String(x.weekKey||'')===String(arState.activeWeek));if(idx>=0)arState.weeks[idx]={...arState.weeks[idx],salesApplyIntervals:merged,rulesVersion:'v4.61'}}
+  if(registered.length){const merged=arMergeIntervals([...(meta.salesApplyIntervals||[]),...registered]);arState.weekMeta={...meta,salesApplyIntervals:merged};await arCol('arWeeks').doc(safeId(arState.activeWeek)).set({salesApplyIntervals:merged,rulesVersion:'v4.61',updatedAtMs:Date.now(),updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});const idx=(arState.weeks||[]).findIndex(x=>String(x.weekKey||'')===String(arState.activeWeek));if(idx>=0)arState.weeks[idx]={...arState.weeks[idx],salesApplyIntervals:merged,rulesVersion:'v4.61'}}
   return {registered,historyOnly};
 }
 
@@ -391,7 +392,7 @@ async function arV460SaveSyncResolvedCodes(codes){
   const today=arV460LocalToday(),meta=arState.weekMeta||{},prev=String(meta.syncResolvedDateV460||'')===today&&Array.isArray(meta.syncResolvedCodesV460)?meta.syncResolvedCodesV460:[];
   const merged=[...new Set([...prev,...(codes||[])].map(norm).filter(Boolean))];
   const patch={syncResolvedDateV460:today,syncResolvedCodesV460:merged,rulesVersion:'v4.61',updatedAtMs:Date.now()};
-  await userCol('arWeeks').doc(safeId(arState.activeWeek)).set({...patch,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
+  await arCol('arWeeks').doc(safeId(arState.activeWeek)).set({...patch,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
   arState.weekMeta={...meta,...patch};
   const idx=(arState.weeks||[]).findIndex(x=>String(x.weekKey||'')===String(arState.activeWeek));
   if(idx>=0)arState.weeks[idx]={...arState.weeks[idx],...patch};

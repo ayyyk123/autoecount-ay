@@ -1123,7 +1123,7 @@ function invRenderBasePanel(){
   html+=`<div class="inv-card"><div class="inv-card-head"><h3>현재 판매 데이터 연동 <span class="inv-plus">(−)</span></h3><span class="inv-chip">기준일 이후만 차감</span></div>
     <p class="inv-hint">기존 <b>매출변환</b>에서 올린 판매 데이터를 불러와 <b>기준일 이후</b> 날짜만 품목·컬러·사이즈별로 재고에서 차감합니다. 판매량은 창고/매장을 따로 집계합니다. 알자나 판매내역 엑셀(또는 이카운트 판매입력 파일)을 직접 올려도 됩니다.</p>
     <div class="inv-toolbar">
-      <button type="button" class="btn inv-btn-sm" onclick="invSyncSalesFromJobs()" ${invState.ui.salesSyncBusy?'disabled':''}>매출변환 판매 불러오기</button>
+      ${!(typeof isBossRole==='function'&&isBossRole())?`<button type="button" class="btn inv-btn-sm" onclick="invSyncSalesFromJobs()" ${invState.ui.salesSyncBusy?'disabled':''}>매출변환 판매 불러오기</button>`:''}
       <label class="btn light inv-btn-sm inv-file-label">판매 엑셀 직접 업로드<input id="invSalesFile" type="file" accept=".xlsx,.xls" multiple onchange="invOnSalesFilesChange(this)"></label>
       <span class="inv-muted inv-small">불러온 판매 ${invFmtNum(salesMatched.length)}행 · 창고 ${invFmtNum(smW)}장 · 매장 ${invFmtNum(smS)}장 · 기준일 이전 제외 ${invFmtNum(computed.stock.skippedBeforeBase)}행</span>
     </div>
@@ -1352,8 +1352,8 @@ async function invSyncSalesFromJobs(){
       const bmeta=invBuildSalesBatchMeta(id,sourceLabel,job.name||meta.customerFileName||job.id,agg,{jobId:job.id,jobName:job.name||''});
       batches.push({meta:bmeta,rows:agg});
     }
-    /* 2) Firebase에 저장된 매출변환 작업 — 로컬에 없는 작업은 원본 장끼 파일을 내려받아 파싱 */
-    if(typeof user!=='undefined'&&user&&typeof getAllCloudJobs==='function'){
+    /* 2) Firebase에 저장된 매출변환 작업 — 로컬에 없는 작업은 원본 장끼 파일을 내려받아 파싱 (대표님 계정은 매출변환 자료 접근 불가라 건너뜀) */
+    if(typeof user!=='undefined'&&user&&typeof getAllCloudJobs==='function'&&!(typeof isBossRole==='function'&&isBossRole())){
       try{
         const cloudJobs=await getAllCloudJobs();
         const localIds=new Set(batches.map(b=>b.meta.jobId).filter(Boolean));
@@ -1394,7 +1394,7 @@ async function invSyncSalesFromJobs(){
     }
     const totalRows=batches.reduce((s,b)=>s+b.rows.length,0);
     const totalQty=batches.reduce((s,b)=>s+b.meta.totalQty,0);
-    invState.ui.salesSyncStatus=batches.length?`✓ 매출변환 판매 불러오기 완료 — 작업 ${batches.length}건 · ${invFmtNum(totalRows)}행 · ${invFmtNum(totalQty)}장`:'불러올 매출변환 판매 작업을 찾지 못했습니다. (로그인 전에는 이 PC에 저장된 작업만 보입니다)';
+    invState.ui.salesSyncStatus=batches.length?`✓ 매출변환 판매 불러오기 완료 — 작업 ${batches.length}건 · ${invFmtNum(totalRows)}행 · ${invFmtNum(totalQty)}장`:((typeof isBossRole==='function'&&isBossRole())?'대표님 계정에서는 매출변환 작업 대신 아래 “판매 엑셀 직접 업로드”를 사용해 주세요.':'불러올 매출변환 판매 작업을 찾지 못했습니다. (로그인 전에는 이 PC에 저장된 작업만 보입니다)');
     invClearBanner();
   }catch(e){
     invState.ui.salesSyncStatus='';
