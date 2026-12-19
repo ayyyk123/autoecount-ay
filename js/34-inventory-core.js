@@ -13,7 +13,8 @@ const INV_COL = {
   historySales: 'inventoryHistorySales',
   matchRules: 'inventoryMatchRules',
   settings: 'inventorySettings',
-  sales: 'inventorySales' /* 매출변환에서 불러온 현재 판매 스냅샷(재고 차감용) */
+  sales: 'inventorySales', /* 매출변환에서 불러온 현재 판매 스냅샷(재고 차감용) */
+  salesAdjustments: 'inventorySalesAdjustments' /* 매출 수동 보정 오버레이(원본 매출변환은 절대 덮어쓰지 않음) */
 };
 const INV_SETTINGS_DOC = 'main';
 const INV_LOCAL_KEY = 'autoecount-ay-inventory-local-v1';
@@ -67,6 +68,7 @@ let invState = {
   salesRows: [],          /* 모든 현재 판매 행 */
   salesRowsLoaded: false,
   salesRowsLoading: null,
+  salesAdjustments: [],   /* 매출 보정 레코드: {id,date,action,targetKey,channel,customer,before,after,memo,createdAtMs} */
   ui: {
     subTab: 'current',
     search: '',
@@ -81,7 +83,23 @@ let invState = {
     filterColor: '',
     filterSize: '',
     filterSeason: 'all',
+    /* 다중선택 필터(체크박스 팝오버) — 빈 배열 = 전체 */
+    filterStyles: [],
+    filterColors: [],
+    filterSizes: [],
+    filterStatuses: [],
+    filterSeasons: [],
+    filterPopover: '',          /* 열려 있는 필터 팝오버 키: style|color|size|status|season|'' */
+    filterPopoverQuery: '',
     styleOpen: {},
+    /* 날짜별 매출 패널 · 보정 UI 상태 */
+    salesPanelDate: '',        /* 재고관리 판매 내역에서 날짜 클릭 시 YYYYMMDD */
+    salesAdjEditKey: '',       /* 수정 중인 행의 origKey */
+    salesAdjAddOpen: false,    /* + 매출 수동 추가 폼 열림 */
+    salesAdjAddDate: '',
+    salesAdjAddLoc: '',
+    salesAdjHistoryOpen: false,/* [수정 기록] 펼침 */
+    salesAdjStatus: '',
     packingPreview: null,
     packingParseError: '',
     packingStatus: '',
@@ -252,7 +270,7 @@ function invCloudCol(name){
 function invNowIso(){return new Date().toISOString();}
 
 /* ── 로컬(미리보기) 저장 ── */
-function invLocalEmpty(){return {version:1,settings:invDefaultSettings(),items:[],base:[],packingLists:[],orders:[],counts:[],matchRules:[],historySales:[],salesBatches:[]};}
+function invLocalEmpty(){return {version:1,settings:invDefaultSettings(),items:[],base:[],packingLists:[],orders:[],counts:[],matchRules:[],historySales:[],salesBatches:[],salesAdjustments:[]};}
 function invReadLocalRaw(){
   try{
     const raw=localStorage.getItem(INV_LOCAL_KEY);
@@ -273,7 +291,8 @@ function invLocalSnapshot(){
     counts:invDeepClone(invState.counts),
     matchRules:invDeepClone(invState.matchRules),
     historySales:invState.historyMetas.map(m=>({meta:invDeepClone(m),rows:invDeepClone(invState.historyRowsByUpload.get(m.id)||[])})),
-    salesBatches:invState.salesBatches.map(m=>({meta:invDeepClone(m),rows:invDeepClone(invState.salesRowsByBatch.get(m.id)||[])}))
+    salesBatches:invState.salesBatches.map(m=>({meta:invDeepClone(m),rows:invDeepClone(invState.salesRowsByBatch.get(m.id)||[])})),
+    salesAdjustments:invDeepClone(invState.salesAdjustments||[])
   };
 }
 function invWriteLocalSnapshot(){
@@ -305,6 +324,7 @@ function invLoadLocalState(){
     invState.salesBatches.push(s.meta);
     invState.salesRowsByBatch.set(s.meta.id,Array.isArray(s.rows)?s.rows:[]);
   }
+  invState.salesAdjustments=Array.isArray(raw.salesAdjustments)?invDeepClone(raw.salesAdjustments):[];
   invRebuildHistoryFlat();invRebuildSalesFlat();
   invState.historyRowsLoaded=true;invState.salesRowsLoaded=true;
 }
@@ -370,7 +390,7 @@ async function invCloudReadChunks(parentColName,parentId){
 }
 
 async function invLoadCloudState(){
-  const [settingsDocs,itemDocs,baseDocs,plDocs,orderDocs,countDocs,ruleDocs,histDocs,salesDocs]=await Promise.all([
+  const [settingsDocs,itemDocs,baseDocs,plDocs,orderDocs,countDocs,ruleDocs,histDocs,salesDocs,adjDocs]=await Promise.all([
     invCloudGetAll(INV_COL.settings).catch(e=>{console.warn('inventorySettings 조회 실패',e);return[]}),
     invCloudGetAll(INV_COL.items),
     invCloudGetAll(INV_COL.base),
@@ -379,7 +399,8 @@ async function invLoadCloudState(){
     invCloudGetAll(INV_COL.counts),
     invCloudGetAll(INV_COL.matchRules),
     invCloudGetAll(INV_COL.historySales),
-    invCloudGetAll(INV_COL.sales)
+    invCloudGetAll(INV_COL.sales),
+    invCloudGetAll(INV_COL.salesAdjustments).catch(e=>{console.warn('inventorySalesAdjustments 조회 실패',e);return[];})
   ]);
   const sd=settingsDocs.find(d=>d.id===INV_SETTINGS_DOC)||settingsDocs[0]||null;
   invState.settings=invMergeSettings(sd||{});
@@ -391,6 +412,7 @@ async function invLoadCloudState(){
   invState.matchRules=ruleDocs.sort((a,b)=>Number(b.createdAtMs||0)-Number(a.createdAtMs||0));
   invState.historyMetas=histDocs.sort((a,b)=>Number(b.uploadedAtMs||0)-Number(a.uploadedAtMs||0));
   invState.salesBatches=salesDocs.sort((a,b)=>Number(b.importedAtMs||0)-Number(a.importedAtMs||0));
+  invState.salesAdjustments=(adjDocs||[]).filter(x=>x&&x.id).sort((a,b)=>Number(a.createdAtMs||0)-Number(b.createdAtMs||0)||String(a.id||'').localeCompare(String(b.id||'')));
   invState.historyRowsByUpload=new Map();invState.historyRows=[];
   invState.salesRowsByBatch=new Map();invState.salesRows=[];
   invState.historyRowsLoaded=false;invState.salesRowsLoaded=false;
@@ -587,6 +609,17 @@ async function invDeleteSalesBatch(id){
   }else invWriteLocalSnapshot();
   invState.salesBatches=invState.salesBatches.filter(x=>x.id!==id);
   invState.salesRowsByBatch.delete(id);invRebuildSalesFlat();
+}
+/* 매출 보정 오버레이 저장 — 원본 매출(jobs·inventorySales)은 건드리지 않고 보정 레코드만 따로 쌓는다 */
+async function invPersistSalesAdjustment(adj){
+  const copy=invDeepClone(adj);
+  if(invIsCloud())await invCloudPut(INV_COL.salesAdjustments,[copy],{merge:false});
+  else invWriteLocalSnapshot();
+}
+async function invDeleteSalesAdjustment(id){
+  invState.salesAdjustments=(invState.salesAdjustments||[]).filter(x=>x&&x.id!==id);
+  if(invIsCloud())await invCloudDelete(INV_COL.salesAdjustments,[id]);
+  else invWriteLocalSnapshot();
 }
 
 /* ── 품목 마스터 도우미 ── */

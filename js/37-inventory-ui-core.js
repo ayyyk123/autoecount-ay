@@ -23,6 +23,7 @@ function setupInventoryUI(){
       firebase.auth().onAuthStateChanged(u=>{try{invHandleAuth(u);}catch(e){console.warn('재고관리 인증 반응 오류',e);}});
     }
   }catch(e){console.warn('재고관리 인증 관찰 연결 실패',e);}
+  invBindFilterPopoverOutside();
   const initialUser=(typeof user!=='undefined'&&user)?user:null;
   invHandleAuth(initialUser);
 }
@@ -154,13 +155,22 @@ function invRowMatchesSeason(r,season){
   if(INV_SEASON_KEYS.includes(season))return rec.type==='seasonal'&&rec.seasonKey===season;
   return true;
 }
+function invFilterArr(field){
+  const v=invState.ui[field];
+  return Array.isArray(v)?v.filter(x=>x!=null&&x!==''):[];
+}
 function invRowMatchesCommonFilters(r){
   const ui=invState.ui;
-  if(ui.filterStyle&&r.style!==invNormStyle(ui.filterStyle))return false;
-  if(ui.filterColor&&r.color!==invNormColor(ui.filterColor))return false;
-  if(ui.filterSize&&r.size!==invNormSize(ui.filterSize))return false;
-  if(!invRowMatchesStatus(r,ui.filter||'all'))return false;
-  if(!invRowMatchesSeason(r,ui.filterSeason||'all'))return false;
+  const styles=invFilterArr('filterStyles');
+  if(styles.length&&!styles.includes(r.style))return false;
+  const colors=invFilterArr('filterColors');
+  if(colors.length&&!colors.includes(r.color))return false;
+  const sizes=invFilterArr('filterSizes');
+  if(sizes.length&&!sizes.includes(r.size))return false;
+  const statuses=invFilterArr('filterStatuses');
+  if(statuses.length&&!statuses.some(st=>invRowMatchesStatus(r,st)))return false;
+  const seasons=invFilterArr('filterSeasons');
+  if(seasons.length&&!seasons.some(se=>invRowMatchesSeason(r,se)))return false;
   const tokens=invNormText(ui.search||'').split(' ').filter(Boolean);
   if(tokens.length){
     const hay=invNormText(`${r.style} ${r.color} ${r.size} ${(r.item&&r.item.name)||''} ${invKeyLabel(r.key)}`);
@@ -173,14 +183,19 @@ function invGetFilteredRows(computed){
 }
 function invRecordMatchesCommonFilters(rec,extraHay){
   const ui=invState.ui;
-  if(ui.filterStyle&&rec.style!==invNormStyle(ui.filterStyle))return false;
-  if(ui.filterColor&&rec.color!==invNormColor(ui.filterColor))return false;
-  if(ui.filterSize&&rec.size!==invNormSize(ui.filterSize))return false;
-  if(rec.row){
-    if(!invRowMatchesStatus(rec.row,ui.filter||'all'))return false;
-    if(!invRowMatchesSeason(rec.row,ui.filterSeason||'all'))return false;
-  }else{
-    if((ui.filter||'all')!=='all'||(ui.filterSeason||'all')!=='all')return false;
+  const styles=invFilterArr('filterStyles');
+  if(styles.length&&!styles.includes(rec.style))return false;
+  const colors=invFilterArr('filterColors');
+  if(colors.length&&!colors.includes(rec.color))return false;
+  const sizes=invFilterArr('filterSizes');
+  if(sizes.length&&!sizes.includes(rec.size))return false;
+  const statuses=invFilterArr('filterStatuses');
+  if(statuses.length){
+    if(!rec.row||!statuses.some(st=>invRowMatchesStatus(rec.row,st)))return false;
+  }
+  const seasons=invFilterArr('filterSeasons');
+  if(seasons.length){
+    if(!rec.row||!seasons.some(se=>invRowMatchesSeason(rec.row,se)))return false;
   }
   const tokens=invNormText(ui.search||'').split(' ').filter(Boolean);
   if(tokens.length){
@@ -224,7 +239,7 @@ function invGetSalesRecords(computed){
     const key=s.key||invSkuKey(s.style,s.color,s.size);
     const qty=Number(s.qty||0);
     if(!qty)continue;
-    out.push({dateYmd:invDashToYmd(s.d),dateDash:invYmdToDash(invDashToYmd(s.d)),loc:s.loc==='store'?'store':'warehouse',cust:norm(s.cust)||'(거래처 미상)',style:s.style,color:s.color,size:s.size,qty,key,rawName:norm(s.rawName),via:s.via||'',row:rowByKey.get(key)||null});
+    out.push({dateYmd:invDashToYmd(s.d),dateDash:invYmdToDash(invDashToYmd(s.d)),loc:s.loc==='store'?'store':'warehouse',cust:norm(s.cust)||'(거래처 미상)',style:s.style,color:s.color,size:s.size,qty,key,rawName:norm(s.rawName),via:s.via||'',amt:Number(s.amt||0),origKey:s.origKey||'',adjusted:!!s.adjusted,row:rowByKey.get(key)||null});
   }
   return out;
 }
@@ -249,6 +264,152 @@ function invOptionsAllHtml(values,selected,allLabel){
 }
 function invOptionsPairHtml(pairs,selected){
   return pairs.map(([v,l])=>`<option value="${invEscAttr(v)}" ${selected===v?'selected':''}>${invEsc(l)}</option>`).join('');
+}
+/* ── 다중선택 필터(체크박스 팝오버): 품목코드 · 컬러 · 사이즈 · 상태 · 시즌 ── */
+const INV_FILTER_FIELD={style:'filterStyles',color:'filterColors',size:'filterSizes',status:'filterStatuses',season:'filterSeasons'};
+function invMsKeyCap(key){return String(key||'').charAt(0).toUpperCase()+String(key||'').slice(1);}
+function invMsOptions(key,computed){
+  if(key==='status')return INV_STATUS_OPTIONS.filter(x=>x[0]!=='all');
+  if(key==='season')return INV_SEASON_OPTIONS.filter(x=>x[0]!=='all');
+  const opts=invCurrentFilterOptions(computed);
+  const list=key==='style'?opts.styles:(key==='color'?opts.colors:opts.sizes);
+  return list.map(v=>[v,v]);
+}
+function invMsPlaceholder(key){
+  return key==='style'?'전체 품목코드':(key==='color'?'전체 컬러':(key==='size'?'전체 사이즈':'전체'));
+}
+function invMsLabel(key,computed){
+  const sel=invFilterArr(INV_FILTER_FIELD[key]);
+  if(!sel.length)return invMsPlaceholder(key);
+  const opts=invMsOptions(key,computed);
+  const labelOf=v=>{const f=opts.find(o=>o[0]===v);return f?f[1]:v;};
+  const first=labelOf(sel[0]);
+  return sel.length===1?first:`${first} 외 ${sel.length-1}개`;
+}
+function invMsHtml(key,computed){
+  const sel=invFilterArr(INV_FILTER_FIELD[key]);
+  const opts=invMsOptions(key,computed);
+  const cap=invMsKeyCap(key);
+  const btnId='invMsBtn'+cap, popId='invMsPop'+cap;
+  const items=opts.map(([v,l])=>{
+    const checked=sel.includes(v);
+    return `<label class="inv-ms-opt" data-inv-ms-text="${invEscAttr(invNormText(l))}"><input type="checkbox" value="${invEscAttr(v)}" ${checked?'checked':''} onchange="invOnMsCheck('${key}',this.value,this.checked)"><span>${invEsc(l)}</span></label>`;
+  }).join('');
+  return `<div class="inv-ms" data-inv-ms="${key}">
+    <button type="button" class="inv-ms-btn ${sel.length?'has-value':''}" id="${btnId}" aria-haspopup="listbox" aria-expanded="false" onclick="invToggleFilterPopover('${key}',event)">
+      <span class="inv-ms-label" id="${btnId}Label">${invEsc(invMsLabel(key,computed))}</span><span class="inv-ms-caret">▾</span>
+    </button>
+    <div class="inv-ms-pop" id="${popId}" role="listbox" aria-multiselectable="true" onclick="event.stopPropagation()">
+      <input type="text" class="inv-ms-search" id="${popId}Search" placeholder="목록 검색" value="" oninput="invOnMsSearch('${key}',this.value)">
+      <div class="inv-ms-actions">
+        <button type="button" class="inv-ms-mini" onclick="invMsSelectAll('${key}',true)">전체 선택</button>
+        <button type="button" class="inv-ms-mini" onclick="invMsSelectAll('${key}',false)">전체 해제</button>
+        <span class="inv-muted inv-small" id="${popId}Count">${opts.length}개 중 ${sel.length}개 선택</span>
+      </div>
+      <div class="inv-ms-list" id="${popId}List">${items||'<div class="inv-muted inv-small inc-ms-empty">항목 없음</div>'}</div>
+      <div class="inv-ms-foot"><button type="button" class="btn light inv-btn-sm" onclick="invCloseFilterPopover()">닫기</button></div>
+    </div>
+  </div>`;
+}
+let invFilterPopoverBound=false;
+function invBindFilterPopoverOutside(){
+  if(invFilterPopoverBound)return;
+  invFilterPopoverBound=true;
+  document.addEventListener('click',e=>{
+    try{
+      if(!invState.ui.filterPopover)return;
+      if(e.target&&e.target.closest&&e.target.closest('.inv-ms'))return;
+      invCloseFilterPopover();
+    }catch(err){}
+  });
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')invCloseFilterPopover();});
+  window.addEventListener('resize',()=>{if(invState.ui.filterPopover)invCloseFilterPopover();});
+}
+function invToggleFilterPopover(key,ev){
+  if(ev&&ev.stopPropagation)ev.stopPropagation();
+  const next=(invState.ui.filterPopover||'')===key?'':key;
+  invState.ui.filterPopover=next;
+  invState.ui.filterPopoverQuery='';
+  document.querySelectorAll('.inv-ms-pop').forEach(p=>p.classList.toggle('open',p.id==='invMsPop'+invMsKeyCap(next)));
+  document.querySelectorAll('.inv-ms-btn').forEach(b=>b.setAttribute('aria-expanded',b.id==='invMsBtn'+invMsKeyCap(next)?'true':'false'));
+  if(next){
+    const pop=document.getElementById('invMsPop'+invMsKeyCap(next));
+    const btn=document.getElementById('invMsBtn'+invMsKeyCap(next));
+    if(pop&&btn){
+      const s=pop.querySelector('.inv-ms-search');if(s)s.value='';
+      pop.querySelectorAll('.inv-ms-opt').forEach(el=>{el.style.display='';});
+      pop.style.left='0px';
+      const br=btn.getBoundingClientRect();
+      const pr=pop.getBoundingClientRect();
+      const vw=window.innerWidth||document.documentElement.clientWidth||0;
+      if(vw&&pr.width){
+        const want=Math.min(Math.max(8,br.left),Math.max(8,vw-8-pr.width));
+        pop.style.left=(want-br.left)+'px';
+      }
+    }
+  }
+}
+function invCloseFilterPopover(){
+  if(!invState.ui.filterPopover)return;
+  invState.ui.filterPopover='';
+  invState.ui.filterPopoverQuery='';
+  document.querySelectorAll('.inv-ms-pop').forEach(p=>p.classList.remove('open'));
+  document.querySelectorAll('.inv-ms-btn').forEach(b=>b.setAttribute('aria-expanded','false'));
+}
+function invMsLabelFromDom(key){
+  const cap=invMsKeyCap(key);
+  const sel=invFilterArr(INV_FILTER_FIELD[key]);
+  if(!sel.length)return invMsPlaceholder(key);
+  const pop=document.getElementById('invMsPop'+cap);
+  let first=sel[0];
+  if(pop){
+    const checked=pop.querySelector('.inv-ms-opt input[type="checkbox"]:checked');
+    if(checked){const sp=checked.closest('label')?.querySelector('span');if(sp)first=sp.textContent.trim();}
+  }
+  return sel.length===1?first:`${first} 외 ${sel.length-1}개`;
+}
+function invMsUpdateDom(key){
+  const cap=invMsKeyCap(key);
+  const btn=document.getElementById('invMsBtn'+cap);
+  if(btn){
+    const lbl=btn.querySelector('.inv-ms-label');if(lbl)lbl.textContent=invMsLabelFromDom(key);
+    btn.classList.toggle('has-value',invFilterArr(INV_FILTER_FIELD[key]).length>0);
+  }
+  const pop=document.getElementById('invMsPop'+cap);
+  if(pop){
+    const boxes=pop.querySelectorAll('.inv-ms-opt input[type="checkbox"]');
+    const countEl=document.getElementById('invMsPop'+cap+'Count');
+    if(countEl)countEl.textContent=`${boxes.length}개 중 ${invFilterArr(INV_FILTER_FIELD[key]).length}개 선택`;
+  }
+}
+function invOnMsCheck(key,value,checked){
+  const field=INV_FILTER_FIELD[key];if(!field)return;
+  const cur=new Set(invFilterArr(field));
+  if(checked)cur.add(value);else cur.delete(value);
+  invState.ui[field]=[...cur];
+  invState.ui.rowLimit=400;
+  invMsUpdateDom(key);
+  invRenderCurrentTable();
+}
+function invMsSelectAll(key,on){
+  const field=INV_FILTER_FIELD[key];const cap=invMsKeyCap(key);
+  if(!field)return;
+  const pop=document.getElementById('invMsPop'+cap);if(!pop)return;
+  const boxes=[...pop.querySelectorAll('.inv-ms-opt input[type="checkbox"]')];
+  boxes.forEach(b=>{b.checked=!!on;});
+  invState.ui[field]=on?boxes.map(b=>b.value):[];
+  invState.ui.rowLimit=400;
+  invMsUpdateDom(key);
+  invRenderCurrentTable();
+}
+function invOnMsSearch(key,q){
+  invState.ui.filterPopoverQuery=q||'';
+  const pop=document.getElementById('invMsPop'+invMsKeyCap(key));if(!pop)return;
+  const needle=invNormText(q||'');
+  pop.querySelectorAll('.inv-ms-opt').forEach(el=>{
+    const t=el.dataset.invMsText||'';
+    el.style.display=(!needle||t.includes(needle))?'':'none';
+  });
 }
 function invSkuBadgesHtml(r){
   const rec=r.rec||{};
@@ -297,6 +458,8 @@ function invBuildStyleGroups(rows){
 function invRenderCurrentPanel(){
   const host=document.getElementById('invPanelCurrent');
   if(!host)return;
+  invState.ui.filterPopover='';
+  invState.ui.filterPopoverQuery='';
   const computed=invGetComputed();
   const {stock,rec}=computed;
   const t=stock.totals;
@@ -344,11 +507,11 @@ function invRenderCurrentPanel(){
       <span class="inv-chip inv-period-chip">${pr.active?`${invEsc(pr.startDash||'처음')} ~ ${invEsc(pr.endDash||'오늘')}`:'전체 기간'}</span>
     </div>
     <div class="inv-filter-row inv-filter-detail-row">
-      <label class="inv-filter-field"><small>품목코드</small><select id="invFilterStyle" onchange="invOnCurrentSelect('filterStyle',this.value)">${invOptionsAllHtml(opts.styles,ui.filterStyle,'전체 품목코드')}</select></label>
-      <label class="inv-filter-field"><small>컬러</small><select id="invFilterColor" onchange="invOnCurrentSelect('filterColor',this.value)">${invOptionsAllHtml(opts.colors,ui.filterColor,'전체 컬러')}</select></label>
-      <label class="inv-filter-field"><small>사이즈</small><select id="invFilterSize" onchange="invOnCurrentSelect('filterSize',this.value)">${invOptionsAllHtml(opts.sizes,ui.filterSize,'전체 사이즈')}</select></label>
-      <label class="inv-filter-field"><small>상태</small><select id="invCurrentFilter" onchange="invOnCurrentSelect('filter',this.value)">${invOptionsPairHtml(INV_STATUS_OPTIONS,ui.filter||'all')}</select></label>
-      <label class="inv-filter-field"><small>시즌</small><select id="invFilterSeason" onchange="invOnCurrentSelect('filterSeason',this.value)">${invOptionsPairHtml(INV_SEASON_OPTIONS,ui.filterSeason||'all')}</select></label>
+      <div class="inv-filter-field inv-filter-ms"><small>품목코드</small>${invMsHtml('style',computed)}</div>
+      <div class="inv-filter-field inv-filter-ms"><small>컬러</small>${invMsHtml('color',computed)}</div>
+      <div class="inv-filter-field inv-filter-ms"><small>사이즈</small>${invMsHtml('size',computed)}</div>
+      <div class="inv-filter-field inv-filter-ms"><small>상태</small>${invMsHtml('status',computed)}</div>
+      <div class="inv-filter-field inv-filter-ms"><small>시즌</small>${invMsHtml('season',computed)}</div>
       <label class="inv-filter-field inv-filter-keyword"><small>키워드 검색</small><input id="invCurrentSearch" class="inv-search" type="text" placeholder="품목코드 · 컬러 · 사이즈 · 인보이스 · 거래처" value="${invEscAttr(ui.search)}" oninput="invOnCurrentSearch(this.value)"></label>
       <button type="button" class="btn light inv-btn-sm inv-filter-reset" id="invFilterReset" onclick="invResetCurrentFilters()">필터 초기화</button>
     </div>
@@ -377,7 +540,8 @@ function invCurrentPeriodSummaryHtml(computed,o){
     const w=sal.filter(x=>x.loc==='warehouse').reduce((s,x)=>s+x.qty,0);
     const st=sal.filter(x=>x.loc==='store').reduce((s,x)=>s+x.qty,0);
     html+=`<span>입고(+) <b class="inv-pos">${invFmtNum(inQty)}장</b> <span class="inv-muted inv-small">(${invFmtNum(new Set(inb.map(x=>x.invoiceNo)).size)}인보이스 · ${invFmtNum(inb.length)}행)</span></span>`;
-    html+=`<span>판매(−) <b class="inv-neg">${invFmtNum(salQty)}장</b> <span class="inv-muted inv-small">(창고 ${invFmtNum(w)} · 매장 ${invFmtNum(st)} · ${invFmtNum(sal.length)}행)</span></span>`;
+    const salAmt=sal.reduce((s,x)=>s+Number(x.amt||0),0);
+    html+=`<span>판매(−) <b class="inv-neg">${invFmtNum(salQty)}장</b> <span class="inv-muted inv-small">(창고 ${invFmtNum(w)} · 매장 ${invFmtNum(st)} · ${invFmtNum(sal.length)}행${salAmt?` · ${invFmtNum(salAmt)}원`:''})</span></span>`;
     html+=`<span class="inv-muted inv-small">표시 중 현재고 합계(누적) ${invFmtNum((o.rows||[]).reduce((s,r)=>s+r.current,0))}장</span>`;
   }else if(mode==='inbound'){
     const inb=o.inboundRows||[];
@@ -389,7 +553,8 @@ function invCurrentPeriodSummaryHtml(computed,o){
     const qty=sal.reduce((s,x)=>s+x.qty,0);
     const w=sal.filter(x=>x.loc==='warehouse').reduce((s,x)=>s+x.qty,0);
     const st=sal.filter(x=>x.loc==='store').reduce((s,x)=>s+x.qty,0);
-    html+=`<span>판매(−) <b class="inv-neg">${invFmtNum(qty)}장</b> <span class="inv-muted inv-small">(창고 ${invFmtNum(w)} · 매장 ${invFmtNum(st)} · ${invFmtNum(sal.length)}행)</span></span>`;
+    const amt=sal.reduce((s,x)=>s+Number(x.amt||0),0);
+    html+=`<span>판매(−) <b class="inv-neg">${invFmtNum(qty)}장</b> <span class="inv-muted inv-small">(창고 ${invFmtNum(w)} · 매장 ${invFmtNum(st)} · ${invFmtNum(sal.length)}행${amt?` · ${invFmtNum(amt)}원`:''})</span></span>`;
   }
   html+='</div>';
   return html;
@@ -399,7 +564,8 @@ function invCurrentEmptyHtml(mode){
   if(invPeriodInvalidRange(pr))return `<div class="inv-empty">기간 설정을 확인해 주세요 — 시작일(${invEsc(pr.startDash)})이 종료일(${invEsc(pr.endDash)})보다 늦습니다.</div>`;
   const msg=mode==='inbound'?'선택한 기간·조건에 입고 내역이 없습니다.':(mode==='sales'?'선택한 기간·조건에 판매 내역이 없습니다.':'조건에 맞는 재고 품목이 없습니다.');
   const extra=mode==='size'||mode==='style'?' <b>기초재고 · 매칭규칙</b>에서 기초재고를 넣거나 <b>패킹리스트(+)</b>에서 입고를 올려 보세요.':'';
-  const reset=pr.active||invState.ui.search||invState.ui.filterStyle||invState.ui.filterColor||invState.ui.filterSize||(invState.ui.filter&&invState.ui.filter!=='all')||(invState.ui.filterSeason&&invState.ui.filterSeason!=='all')?' <b>필터 초기화</b>를 눌러 보세요.':'';
+  const hasFilter=pr.active||invState.ui.search||invFilterArr('filterStyles').length||invFilterArr('filterColors').length||invFilterArr('filterSizes').length||invFilterArr('filterStatuses').length||invFilterArr('filterSeasons').length;
+  const reset=hasFilter?' <b>필터 초기화</b>를 눌러 보세요.':'';
   return `<div class="inv-empty">${msg}${extra}${reset}</div>`;
 }
 function invSizeTableHtml(rows,limit){
@@ -497,13 +663,15 @@ function invSalesTableHtml(rows,limit){
     const qty=rows.reduce((s,x)=>s+x.qty,0);
     const w=rows.filter(x=>x.loc==='warehouse').reduce((s,x)=>s+x.qty,0);
     const st=rows.filter(x=>x.loc==='store').reduce((s,x)=>s+x.qty,0);
+    const amt=rows.reduce((s,x)=>s+Number(x.amt||0),0);
     html+=`<div class="inv-table-wrap inv-stock-wrap"><table class="inv-table inv-sales-table"><thead><tr>
       <th>판매일</th><th>구분(창고/매장)</th><th>거래처</th><th>품목코드</th><th>컬러</th><th>사이즈</th><th class="inv-num">수량</th>
     </tr></thead><tbody>`;
     for(const x of shown){
       const raw=(x.rawName&&invNormText(x.rawName)!==invNormText(x.style))?`<div class="inv-muted inv-small">판매 품목명: ${invEsc(x.rawName)}</div>`:'';
-      html+=`<tr>
-        <td><b>${invEsc(x.dateDash||'—')}</b></td>
+      const adjBadge=x.adjusted?' <span class="inv-badge warn">보정됨</span>':'';
+      html+=`<tr${x.adjusted?' class="inv-row-warn"':''}>
+        <td><button type="button" class="inv-date-link" onclick="invToggleSalesDatePanel('${invEscAttr(x.dateYmd)}')" title="날짜를 누르면 거래처별 매출 수정·추가·삭제 패널이 열립니다"><b>${invEsc(x.dateDash||'—')}</b></button>${adjBadge}</td>
         <td>${x.loc==='store'?'<span class="inv-badge warn">매장</span>':'<span class="inv-badge info">창고</span>'}</td>
         <td>${invEsc(x.cust||'(거래처 미상)')}</td>
         <td><b>${invEsc(x.style)}</b>${raw}</td>
@@ -511,9 +679,9 @@ function invSalesTableHtml(rows,limit){
         <td class="inv-num inv-neg"><b>${x.qty<0?invFmtSigned(x.qty):invFmtNum(x.qty)}</b></td>
       </tr>`;
     }
-    html+=`</tbody><tfoot><tr><td colspan="6">합계 · ${invFmtNum(rows.length)}행 · 창고 ${invFmtNum(w)}장 · 매장 ${invFmtNum(st)}장</td><td class="inv-num inv-neg"><b>${invFmtNum(qty)}</b></td></tr></tfoot></table></div>`;
+    html+=`</tbody><tfoot><tr><td colspan="6">합계 · ${invFmtNum(rows.length)}행 · 창고 ${invFmtNum(w)}장 · 매장 ${invFmtNum(st)}장${amt?` · 금액 ${invFmtNum(amt)}원`:''}</td><td class="inv-num inv-neg"><b>${invFmtNum(qty)}</b></td></tr></tfoot></table></div>`;
     if(rows.length>limit)html+=`<div class="inv-more"><span class="inv-muted">${invFmtNum(shown.length)} / ${invFmtNum(rows.length)}행 표시</span> <button type="button" class="btn light inv-btn-sm" onclick="invCurrentShowMore()">더 보기 (+200)</button></div>`;
-    html+=`<div class="inv-muted inv-small inv-table-note">현재고 차감에 반영된 판매만 표시합니다(기초재고 기준일 이후). 기준일 이전 제외 ${invFmtNum(computed.stock.skippedBeforeBase)}행.</div>`;
+    html+=`<div class="inv-muted inv-small inv-table-note">현재고 차감에 반영된 판매만 표시합니다(기초재고 기준일 이후). 기준일 이전 제외 ${invFmtNum(computed.stock.skippedBeforeBase)}행 · 판매일을 누르면 그 날짜의 거래처별 매출을 수정·추가·삭제할 수 있습니다.</div>`;
   }else{
     html+=invCurrentEmptyHtml('sales');
   }
@@ -542,6 +710,7 @@ function invRenderCurrentTable(){
   }else if(mode==='sales'){
     const rows=invGetFilteredSales(computed);
     html+=invCurrentPeriodSummaryHtml(computed,{mode,pr,salesRows:rows});
+    if(invState.ui.salesPanelDate&&typeof invSalesDatePanelHtml==='function')html+=invSalesDatePanelHtml(invState.ui.salesPanelDate,'','invSalesDateMount',true);
     html+=invSalesTableHtml(rows,limit);
   }else{
     const rows=invGetFilteredRows(computed);
@@ -558,14 +727,16 @@ function invOnCurrentSearch(v){
   invSearchTimer=setTimeout(()=>{invSearchTimer=null;invRenderCurrentTable();},120);
 }
 function invOnCurrentFilter(v){
-  invState.ui.filter=v||'all';
+  invState.ui.filterStatuses=(v&&v!=='all')?[v]:[];
   invState.ui.rowLimit=400;
   invRenderCurrentTable();
 }
 function invOnCurrentSelect(field,value){
-  if(field==='filterStyle'||field==='filterColor'||field==='filterSize')invState.ui[field]=value||'';
-  else if(field==='filterSeason')invState.ui.filterSeason=value||'all';
-  else if(field==='filter')invState.ui.filter=value||'all';
+  if(field==='filterStyle')invState.ui.filterStyles=value?[value]:[];
+  else if(field==='filterColor')invState.ui.filterColors=value?[value]:[];
+  else if(field==='filterSize')invState.ui.filterSizes=value?[value]:[];
+  else if(field==='filterSeason')invState.ui.filterSeasons=(value&&value!=='all')?[value]:[];
+  else if(field==='filter')invState.ui.filterStatuses=(value&&value!=='all')?[value]:[];
   invState.ui.rowLimit=400;
   invRenderCurrentTable();
 }
@@ -597,6 +768,8 @@ function invResetCurrentFilters(){
   invState.ui.search='';
   invState.ui.filter='all';
   invState.ui.filterStyle='';invState.ui.filterColor='';invState.ui.filterSize='';invState.ui.filterSeason='all';
+  invState.ui.filterStyles=[];invState.ui.filterColors=[];invState.ui.filterSizes=[];invState.ui.filterStatuses=[];invState.ui.filterSeasons=[];
+  invState.ui.filterPopover='';invState.ui.filterPopoverQuery='';
   invState.ui.periodPreset='all';invState.ui.periodStart='';invState.ui.periodEnd='';
   invState.ui.rowLimit=400;
   invClearBanner();
@@ -1009,6 +1182,7 @@ function invSalesColsFromHeader(row){
     color:find(['컬러','색상','COLOR']),
     size:find(['치수','규격','사이즈','SIZE']),
     qty:find(['수량','QTY','QUANTITY']),
+    amt:find(['금액','매출금액','공급가액','합계','AMOUNT']),
     cust:find(['거래처명','거래처','판매처','받는곳','고객']),
     custCode:find(['거래처코드'],false),
     loc:find(['출하창고','창고/매장','매장/창고'],false),
@@ -1055,13 +1229,15 @@ function invParseSalesWorkbook(wb,opts={}){
       if(/반품|취소|반출/.test(kind))qty=-Math.abs(qty);
       else if(/판매|출고/.test(kind))qty=Math.abs(qty);
       if(name==='부가세')continue;
+      let amt=cols.amt>=0?num(row[cols.amt]):0;
+      if(qty<0&&amt>0)amt=-amt;
       const loc=invSalesRowLoc(row,cols,{fileName:opts.fileName,sheetName:sh,locHint:sheetHint});
       let cust='';
       if(cols.cust>=0)cust=norm(row[cols.cust]);
       if(!cust&&cols.custCode>=0)cust=norm(row[cols.custCode]);
       const color=cols.color>=0?norm(row[cols.color]):'';
       const size=cols.size>=0?norm(row[cols.size]):'';
-      out.records.push({d,loc,name,color,size,qty,cust:norm(cust)});
+      out.records.push({d,loc,name,color,size,qty,cust:norm(cust),amt});
       count++;
     }
     if(count)out.usedSheets.push(`${sh}(${count}행)`);
@@ -1073,8 +1249,10 @@ function invAggregateSalesByKey(records){
   const map=new Map();
   for(const r of records){
     const k=`${r.d}|${r.loc}|${invNormText(r.name)}|${invNormColor(r.color)}|${invNormSize(r.size)}|${invNormText(r.cust)}`;
-    if(!map.has(k))map.set(k,{d:r.d,loc:r.loc,name:norm(r.name),color:norm(r.color),size:norm(r.size),qty:0,cust:norm(r.cust)});
-    map.get(k).qty+=Number(r.qty||0);
+    if(!map.has(k))map.set(k,{d:r.d,loc:r.loc,name:norm(r.name),color:norm(r.color),size:norm(r.size),qty:0,cust:norm(r.cust),amt:0});
+    const row=map.get(k);
+    row.qty+=Number(r.qty||0);
+    row.amt+=Number(r.amt||0);
   }
   return [...map.values()].filter(x=>x.qty!==0);
 }
@@ -1084,6 +1262,7 @@ function invBuildSalesBatchMeta(id,source,fileName,records,extra={}){
     id,source,fileName:fileName||'',jobName:extra.jobName||'',jobId:extra.jobId||'',
     importedAtMs:Date.now(),periodStart:dates[0]||'',periodEnd:dates[dates.length-1]||'',
     rowCount:records.length,totalQty:records.reduce((s,r)=>s+Number(r.qty||0),0),
+    totalAmount:records.reduce((s,r)=>s+Number(r.amt||0),0),
     ...extra
   };
 }
@@ -1157,7 +1336,8 @@ async function invSyncSalesFromJobs(){
           const d=invParseDateCell(r[0]);
           if(!d)continue;
           const qty=Number(r[11]||0);if(!qty)continue;
-          records.push({d,loc:m.loc==='store'?'store':'warehouse',name:norm(r[8]),color:'',size:norm(r[10]),qty,cust:norm(m.cust||r[2])});
+          const amtStored=(Number(r[14]||0)+Number(r[15]||0))||(Number(r[12]||0)*qty);
+          records.push({d,loc:m.loc==='store'?'store':'warehouse',name:norm(r[8]),color:'',size:norm(r[10]),qty,cust:norm(m.cust||r[2]),amt:amtStored});
         }
       }
       if(!records.length)continue;

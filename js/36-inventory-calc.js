@@ -223,6 +223,66 @@ function invRollbackPackingAllocations(packingDoc,orders){
   return {changedOrders};
 }
 
+/* ── 매출 보정 오버레이(원본 판매 + 수정/추가/삭제 보정) ── */
+function invSalesOrigKey(row){
+  if(!row)return '';
+  if(row.origKey)return String(row.origKey);
+  const d=invDashToYmd(row.d||row.date||'');
+  const loc=row.loc==='store'?'store':'warehouse';
+  return `S|${d}|${loc}|${invNormText(row.name||'')}|${invNormColor(row.color||'')}|${invNormSize(row.size||'')}|${invNormText(row.cust||'')}`;
+}
+function invApplySalesAdjustments(salesRows,adjustments){
+  const list=[];
+  for(const r of salesRows||[]){
+    if(!r)continue;
+    const qty=Number(r.qty||0);
+    if(!qty)continue;
+    const d=invDashToYmd(r.d||r.date||'');
+    list.push({
+      d,loc:r.loc==='store'?'store':'warehouse',
+      name:norm(r.name),color:norm(r.color),size:norm(r.size),qty,
+      cust:norm(r.cust),amt:Number(r.amt||0),
+      origKey:invSalesOrigKey(r),adjusted:false,addId:'',adjustIds:[]
+    });
+  }
+  const adjs=(adjustments||[]).filter(Boolean).slice().sort((a,b)=>Number(a.createdAtMs||0)-Number(b.createdAtMs||0)||String(a.id||'').localeCompare(String(b.id||'')));
+  for(const a of adjs){
+    const action=a.action,tk=String(a.targetKey||'');
+    if(action==='add'){
+      const af=a.after||{};
+      const d=invDashToYmd(a.date||'');
+      if(!d||!tk)continue;
+      list.push({
+        d,loc:a.channel==='store'?'store':'warehouse',
+        name:norm(af.style||af.name||''),color:norm(af.color||''),size:norm(af.size||''),
+        qty:Number(af.qty||0),amt:Number(af.amount||0),cust:norm(a.customer||''),
+        origKey:tk,adjusted:true,addId:tk,adjustIds:[a.id]
+      });
+    }else if(action==='edit'){
+      const i=list.findIndex(x=>x.origKey===tk);
+      if(i<0)continue;
+      const cur=list[i],af=a.after||{};
+      list[i]={
+        ...cur,
+        d:invDashToYmd(a.date||cur.d)||cur.d,
+        loc:a.channel==='store'?'store':(a.channel==='warehouse'?'warehouse':cur.loc),
+        name:norm(af.style||af.name||''),
+        color:norm(af.color||''),
+        size:norm(af.size||''),
+        qty:Number(af.qty||0),
+        amt:Number(af.amount||0),
+        cust:norm(a.customer||cur.cust),
+        adjusted:true,
+        adjustIds:[...(cur.adjustIds||[]),a.id]
+      };
+    }else if(action==='delete'){
+      const i=list.findIndex(x=>x.origKey===tk);
+      if(i>=0)list.splice(i,1);
+    }
+  }
+  return list;
+}
+
 /* ── 현재고 계산 ── */
 function invComputeStock(stateLike,opts={}){
   const settings=invMergeSettings(stateLike.settings||{});
@@ -233,7 +293,7 @@ function invComputeStock(stateLike,opts={}){
   const orders=stateLike.orders||[];
   const counts=stateLike.counts||[];
   const matchRules=stateLike.matchRules||[];
-  const salesRows=stateLike.salesRows||[];
+  const salesRows=invApplySalesAdjustments(stateLike.salesRows||[],stateLike.salesAdjustments||[]);
   const catalog=invBuildCatalog(stateLike);
   const rowsMap=new Map();
   const ensure=key=>{
@@ -295,7 +355,7 @@ function invComputeStock(stateLike,opts={}){
         deductedSalesCount++;
       }
       /* 추천·분석의 최근 월평균/기간 비교에는 기준일 이전 판매도 함께 쓸 수 있게 전부 보관(deducted 로 구분) */
-      matchedSales.push({d,ym:invYmdToYm(d),loc:s.loc==='store'?'store':'warehouse',key:m.key,style:m.style,color:m.color,size:m.size,qty,cust:norm(s.cust)||'(거래처 미상)',rawName:norm(s.name),via:m.via,deducted:passBase});
+      matchedSales.push({d,ym:invYmdToYm(d),loc:s.loc==='store'?'store':'warehouse',key:m.key,style:m.style,color:m.color,size:m.size,qty,cust:norm(s.cust)||'(거래처 미상)',rawName:norm(s.name),via:m.via,deducted:passBase,amt:Number(s.amt||0),origKey:s.origKey||'',adjusted:!!s.adjusted});
     }else if(passBase){
       const ug=`${invNormText(s.name)}|${invNormColor(s.color)}|${invNormSize(s.size)}`;
       if(!unmatchedMap.has(ug))unmatchedMap.set(ug,{group:ug,name:norm(s.name),color:norm(s.color),size:norm(s.size),qty:0,qtyWarehouse:0,qtyStore:0,count:0,minDate:d,maxDate:d});
@@ -635,6 +695,8 @@ window.InvCalc={
   recalcOrderState:invRecalcOrderState,
   orderStatusList:['pending','partial','received','cancelled'],
   computeStock:invComputeStock,
+  salesOrigKey:invSalesOrigKey,
+  applySalesAdjustments:invApplySalesAdjustments,
   matchHistoryRows:invMatchHistoryRows,
   seasonInfo:invSeasonInfo,
   nextSeasonStart:invNextSeasonStart,
@@ -664,7 +726,7 @@ function invStateLikeFromGlobal(){
   return {
     settings:invState.settings,items:invState.items,base:invState.base,
     packingLists:invState.packingLists,orders:invState.orders,counts:invState.counts,
-    matchRules:invState.matchRules,salesRows:invState.salesRows,historyRows:invState.historyRows
+    matchRules:invState.matchRules,salesRows:invState.salesRows,salesAdjustments:invState.salesAdjustments||[],historyRows:invState.historyRows
   };
 }
 function invGetComputed(asOf){
