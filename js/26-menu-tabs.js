@@ -61,6 +61,9 @@ function applyWorkTab(tab,save=true){
   if(rulesArea)rulesArea.classList.toggle('workTabHidden',tab!=='rules');
   const activityArea=$('activityWorkArea');
   if(activityArea)activityArea.classList.toggle('workTabHidden',tab!=='activity');
+  const inventoryArea=$('inventoryWorkArea');
+  if(inventoryArea)inventoryArea.classList.toggle('workTabHidden',tab!=='inventory');
+  if(tab==='inventory'&&typeof invOnTabOpen==='function')invOnTabOpen();
   applySalesTabVisibility();
   if(tab==='activity')renderActivityHistory();
   if(tab==='rules'){

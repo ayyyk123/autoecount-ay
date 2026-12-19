@@ -485,7 +485,7 @@ function renderJobList(){
         h+=`<td rowspan="${rs}"><span class="jobDot ${si.cls}" title="${escAttr(si.title)}"></span></td>`;
         h+=`<td rowspan="${rs}"><button class="jobNameBtn" onclick="openJobAll('${job.id}')">${esc(job.name||'매출변환')}</button><span class="jobSub">매출변환</span><button class="jobDeleteBtn" onclick="deleteFirebaseJob('${job.id}')">${_req.allDone?'Firebase 자료삭제':'잘못된 작업 삭제'}</button>${_req.allDone?'':'<div class="jobDeleteHint">다운로드 미완료여도 삭제 가능 · 연결된 미처리 일반- 자료도 함께 정리</div>'}</td>`;
       }
-      h+=`<td>${fmtJobDate(r.date)}</td><td>${r.loc==='store'?'매장':r.loc==='warehouse'?'창고':''}</td>`;
+      h+=`<td><button type="button" class="inv-date-link" onclick="showJobSalesDetail('${job.id}','${r.date}','${r.loc}')" title="날짜를 누르면 이 날짜의 거래처별 매출 수정·추가·삭제 패널이 열립니다">${fmtJobDate(r.date)}</button></td><td>${r.loc==='store'?'매장':r.loc==='warehouse'?'창고':''}</td>`;
       h+=`<td><button class="jobAmountBtn" onclick="showJobSalesDetail('${job.id}','${r.date}','${r.loc}')">${Number(r.finalTotal||0).toLocaleString('ko-KR')}</button></td>`;
       if(i===0){
         h+=`<td rowspan="${rs}">${jobOutputCell(job,'receipt')}</td>`;
@@ -611,6 +611,10 @@ async function showJobSalesDetail(id,date,loc){
       <div><small>최종매출</small><b>${m(r.finalTotal)}원</b></div>
     </div>
     ${renderJobSpecialTickets(specialRows)}`;
+  /* 기존 세부금액·샘플·택배비·화물비 표시는 그대로 두고, 그 아래에 매출 보정(수정·추가·삭제) 섹션을 별도로 붙인다. */
+  if(typeof invSalesDatePanelHtml==='function'){
+    box.innerHTML+=invSalesDatePanelHtml(date,loc,'invJobSalesAdjMount',false);
+  }
 }
 async function downloadJobOutput(id,type){try{await activateJob(id);if(type==='sales')downloadSales(id);else if(type==='cash')downloadCash(id);else if(type==='receipt')await downloadCashReceipt(id)}catch(e){showError(e)}}
 function setupJobListResize(){const v=$('jobListViewport'),h=$('jobResizeHandle');if(!v||!h)return;const saved=Number(localStorage.getItem(JOB_LIST_HEIGHT_KEY));if(saved>=150&&saved<=720)v.style.height=saved+'px';h.addEventListener('pointerdown',e=>{e.preventDefault();const y=e.clientY,hh=v.getBoundingClientRect().height;h.setPointerCapture(e.pointerId);const move=ev=>v.style.height=Math.max(150,Math.min(720,hh+(ev.clientY-y)))+'px';const up=ev=>{h.releasePointerCapture(ev.pointerId);localStorage.setItem(JOB_LIST_HEIGHT_KEY,String(Math.round(v.getBoundingClientRect().height)));h.removeEventListener('pointermove',move);h.removeEventListener('pointerup',up)};h.addEventListener('pointermove',move);h.addEventListener('pointerup',up)})}
