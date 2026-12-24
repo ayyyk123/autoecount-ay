@@ -333,6 +333,21 @@ function parseCustomerEntries(wb){
    사용자가 확인한 경우에만 변경을 적용한다. 원본 매출자료 및 확정 판정은 건드리지 않는다. */
 let customerImportActive=false;
 let customerUpdatePreviewOpen=false;
+/* v5.01: 매출변환에서 '앞으로 이 거래처로 매칭'으로 코드를 직접 입력해 저장한 규칙
+   (당시 거래처리스트에 없어 allowMissingCode로 저장됨)이 다음 거래처리스트 업데이트 때
+   새 리스트에 같은 코드로 나타나면, 이미 코드를 맞춰 둔 거래처이므로 검토 없이 통과시킨다.
+   - 저장 규칙이 사용자가 직접 지정한 규칙(explicitUserMatch)이고 수동 코드가 있을 것
+   - 이전 거래처리스트에는 이 이름의 거래처가 없었을 것(신규 등장)
+   - 새 거래처리스트에서 이 이름에 연결되는 거래처코드가 저장된 코드 하나뿐일 것
+   코드가 다르거나 같은 이름에 다른 코드가 함께 생기면 false → 기존처럼 검토 목록에 남는다. */
+function customerManualMatchAlreadyInList(stored,before,after){
+  if(!stored||stored.disabled||stored.explicitUserMatch!==true)return false;
+  if((before?.list||[]).length)return false;
+  const code=norm(stored.manualCode);
+  if(!code)return false;
+  const codes=[...new Set((after?.list||[]).map(r=>norm(r.code)).filter(Boolean))];
+  return codes.length===1&&codes[0]===code;
+}
 function customerMasterRuleDiffs(nextEntries){
   const oldRows=(cloud.runtimeCustomers||[]).filter(c=>!c.use||norm(c.use)==='YES');
   const newRows=(nextEntries||[]).filter(c=>!c.use||norm(c.use)==='YES');
@@ -365,6 +380,9 @@ function customerMasterRuleDiffs(nextEntries){
         if(norm(stored.targetJangkiName)&&!storedRows.some(r=>r.jangki===norm(stored.targetJangkiName)))storedReasons.push('저장 규칙의 장끼명 불일치');
       }
     }
+    // v5.01: '앞으로 이 거래처로 매칭'으로 저장해 둔 수동 코드가 새 거래처리스트에
+    // 그대로 같은 코드로 들어오면 '새 규칙' 검토로 다시 묻지 않고 자동 통과시킨다.
+    if(customerManualMatchAlreadyInList(stored,before,after))continue;
     if(JSON.stringify(before.list)===JSON.stringify(after.list)&&!storedReasons.length)continue;
     if(!before.list.length&&!after.list.length&&!storedReasons.length)continue;
     const category=!before.list.length?'새 규칙':!after.list.length?'목록에서 제외':'정보 변경';
