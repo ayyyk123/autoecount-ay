@@ -87,6 +87,33 @@ function analyzeSettlements(settlements,issues){
   return {summaries,dayTotals,receiptRows,receiptWarnings,generalRows:[...generalMap.values()],receiptExpectedRows:[...receiptExpectedMap.values()]};
 }
 
+/* v5.02: 반영제외(itemOneTimeExclusions)된 품목행 금액을 일별정산 요약(판매액·반품액·S/P·신상마켓·최종매출)에서 차감한
+   표시·집계용 요약 복사본을 만든다. 원본 일별정산 파일과 analyzeSettlements 원본 결과는 그대로 보존한다.
+   ex = invAdjBuildExclusionSummary() 결과의 한 칸 {saleGross,returnGross,spSaleGross,spReturnGross,shinsangGross,count,grossTotal} */
+function settlementSummaryWithExclusion(r,ex){
+  if(!ex)return {...r};
+  const sales=Number(r.sales||0)-Number(ex.saleGross||0);
+  const returns=Number(r.returns||0)-Number(ex.returnGross||0);
+  const spSales=Number(r.spSales||0)-Number(ex.spSaleGross||0);
+  const spReturns=Number(r.spReturns||0)-Number(ex.spReturnGross||0);
+  const out={...r,sales,returns,spSales,spReturns,
+    finalTotal:sales-returns-spSales+spReturns,
+    excludedCount:Number(ex.count||0),excludedGross:Number(ex.grossTotal||0)};
+  if(r.shinsangMarketAmount!==undefined)out.shinsangMarketAmount=Number(r.shinsangMarketAmount||0)-Number(ex.shinsangGross||0);
+  return out;
+}
+function aggregateSettlementDayTotals(summaries){
+  const byDate=new Map();
+  for(const r of summaries||[]){
+    if(!byDate.has(r.date))byDate.set(r.date,{date:r.date,sales:0,returns:0,spSales:0,spReturns:0,finalTotal:0,excludedCount:0,excludedGross:0});
+    const d=byDate.get(r.date);
+    d.sales+=Number(r.sales||0);d.returns+=Number(r.returns||0);d.spSales+=Number(r.spSales||0);d.spReturns+=Number(r.spReturns||0);d.finalTotal+=Number(r.finalTotal||0);
+    if(r.excludedCount)d.excludedCount+=Number(r.excludedCount||0);
+    if(r.excludedGross)d.excludedGross+=Number(r.excludedGross||0);
+  }
+  return [...byDate.values()].sort((a,b)=>a.date.localeCompare(b.date));
+}
+
 function ymdDayDiff(a,b){
   const pa=String(a||''),pb=String(b||'');
   if(!/^\d{8}$/.test(pa)||!/^\d{8}$/.test(pb))return 9999;

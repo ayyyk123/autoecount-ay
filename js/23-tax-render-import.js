@@ -821,7 +821,30 @@ async function processAll(ticketOverrides={}){try{
   const receiptLink=buildReceiptRowsFromSales(salesTickets,mc.memo),receiptValidation=validateCashReceiptAmounts(salesTickets,settlementAnalysis.receiptExpectedRows||[],receiptLink.rows),br=buildSales(salesTickets,mc.memo,runtimeCustomer.maps,cloud.itemMap,ticketOverrides,issues);
   const canonicalGeneralRows=attachGeneralCodesFromSalesTickets(settlementAnalysis.generalRows||[],salesTickets,runtimeCustomer.maps);
   const bizRegConditionalReview=await reviewConditionalExclusionsForSales(salesTickets,runtimeCustomer.maps);
-  state={salesRows:br.out.map(r=>[...r]),baseSalesRows:br.out.map(r=>[...r]),salesRowMeta:br.rowMeta,cashRows:mc.cash,cashReceiptRows:receiptLink.rows,receiptValidation,settlementSummaries:settlementAnalysis.summaries,settlementDayTotals:settlementAnalysis.dayTotals,generalCustomerRows:canonicalGeneralRows,receiptWarnings:[...(settlementAnalysis.receiptWarnings||[]),...(receiptLink.warnings||[])],issues,vatPending:br.pending,autoVatApplied:br.autoVatApplied,meta:{customerFileName:runtimeCustomer.fileName,customerCount:runtimeCustomer.count,sourceProductCount:br.sourceProductCount,sampleDetectedRows:gd.sampleDetectedRows,sampleDetectedTickets:gd.sampleDetectedTickets,sampleReviewPending:samplePending.length,sampleIncluded:sampleIncluded.length,sampleExcluded:sampleExcluded.length,unclassifiedFiles:unclassified,detailFiles:details.length,settlementFiles:sets.length,bizRegConditionalReview,...(receiptLink.meta||{})},parsed:{tickets,memo:mc.memo,ticketOverrides}};
+  /* v5.02: 반영제외(itemOneTimeExclusions)된 품목행은 판매입력 엑셀만이 아니라 위쪽 판매액·반품액·최종매출(일별정산 요약)에서도 뺀다.
+     · 원본 일별정산 파일(sets)과 analyzeSettlements 원본 요약은 그대로 보존하고, 표시·집계용 summaries만 보정한다.
+     · 제외 금액은 매출 내역 패널(invAdjParseSalesWorkbookWithVat)과 같은 부가세 배분 방식으로 계산해 0원 일치를 맞춘다. */
+  const rawSettlementSummaries=settlementAnalysis.summaries;
+  const rawSettlementDayTotals=settlementAnalysis.dayTotals;
+  let itemExclusionSummary={},itemExcludedCount=0;
+  try{
+    if(typeof invAdjParseSalesWorkbookWithVat==='function'&&typeof invAdjBuildExclusionSummary==='function'&&Object.keys(currentItemOneTimeExclusions||{}).length){
+      const exRecs=[];
+      for(const df of details){
+        if(!df||!df.wb)continue;
+        try{invAdjParseSalesWorkbookWithVat(df.wb,{fileName:(df.file&&df.file.name)||'',exclusions:currentItemOneTimeExclusions,excludedOut:exRecs});}catch(e){console.warn('반영제외 계산 실패',df.file&&df.file.name,e);}
+      }
+      if(exRecs.length){
+        itemExclusionSummary=invAdjBuildExclusionSummary(exRecs);
+        itemExcludedCount=exRecs.length;
+        if(typeof settlementSummaryWithExclusion==='function'&&typeof aggregateSettlementDayTotals==='function'){
+          settlementAnalysis.summaries=settlementAnalysis.summaries.map(r=>settlementSummaryWithExclusion(r,itemExclusionSummary[`${r.date}|${r.loc==='store'?'store':'warehouse'}`]));
+          settlementAnalysis.dayTotals=aggregateSettlementDayTotals(settlementAnalysis.summaries);
+        }
+      }
+    }
+  }catch(e){console.warn('반영제외 요약 계산 오류',e);}
+  state={salesRows:br.out.map(r=>[...r]),baseSalesRows:br.out.map(r=>[...r]),salesRowMeta:br.rowMeta,cashRows:mc.cash,cashReceiptRows:receiptLink.rows,receiptValidation,settlementSummaries:settlementAnalysis.summaries,settlementDayTotals:settlementAnalysis.dayTotals,settlementSummariesOriginal:rawSettlementSummaries,settlementDayTotalsOriginal:rawSettlementDayTotals,itemExclusionSummary,generalCustomerRows:canonicalGeneralRows,receiptWarnings:[...(settlementAnalysis.receiptWarnings||[]),...(receiptLink.warnings||[])],issues,vatPending:br.pending,autoVatApplied:br.autoVatApplied,meta:{customerFileName:runtimeCustomer.fileName,customerCount:runtimeCustomer.count,sourceProductCount:br.sourceProductCount,sampleDetectedRows:gd.sampleDetectedRows,sampleDetectedTickets:gd.sampleDetectedTickets,sampleReviewPending:samplePending.length,sampleIncluded:sampleIncluded.length,sampleExcluded:sampleExcluded.length,unclassifiedFiles:unclassified,detailFiles:details.length,settlementFiles:sets.length,itemExcludedCount,bizRegConditionalReview,...(receiptLink.meta||{})},parsed:{tickets,memo:mc.memo,ticketOverrides}};
   applyAllSalesMemos();finishRender();await persistCurrentJob();
   await safeLogActivity('매출변환','자동 변환·검수',deriveJobName(state),`판매 ${state.salesRows.length.toLocaleString()}행 · 현금 ${state.cashRows.length.toLocaleString()}행 · 일반- 거래 ${state.generalCustomerRows.length.toLocaleString()}건`);
 }catch(e){showError(e)}}

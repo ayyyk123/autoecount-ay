@@ -70,7 +70,11 @@ function invAdjNoColFromHeader(row){
    → 공급가액 합 + 부가세 합 = 일별정산 판매액 − 반품액 (부가세 포함)과 같아진다.
    → 부가세 행/금액은 재고 수량(qty)에 절대 섞이지 않는다(부가세 행의 수량 ±1은 버린다). */
 function invAdjParseSalesWorkbookWithVat(wb,opts={}){
-  const out={records:[]};
+  /* opts.exclusions: 작업의 itemOneTimeExclusions — buildSales(js/10-sales-convert.js) 와 같은
+     occurrenceKey(itemrow|장끼키|품목행 순번|원본 상품명) 규칙으로 그 행을 매출 내역에서도 제외한다.
+     제외된 행은 opts.excludedOut/out.excludedRecords 에 담아(부가세 배분 후 금액) 위쪽 최종매출·배지 계산에 쓴다. */
+  const out={records:[],excludedRecords:[]};
+  const exclusions=(opts.exclusions&&Object.keys(opts.exclusions).length)?opts.exclusions:null;
   if(!wb||!Array.isArray(wb.SheetNames))return out;
   for(const sh of wb.SheetNames){
     const aoa=invSheetAoa(wb,sh);
@@ -82,6 +86,7 @@ function invAdjParseSalesWorkbookWithVat(wb,opts={}){
     const noCol=invAdjNoColFromHeader(aoa[hi]);
     const sheetHint=/매장|store/i.test(sh)?'store':(/창고|warehouse/i.test(sh)?'warehouse':'');
     const ticketMap=new Map();
+    const productIdxByTicket=new Map();
     for(let i=hi+1;i<aoa.length;i++){
       const row=aoa[i]||[];
       const d=invParseDateCell(row[cols.date]);
@@ -90,7 +95,8 @@ function invAdjParseSalesWorkbookWithVat(wb,opts={}){
       const kind=cols.kind>=0?norm(row[cols.kind]):'';
       const cust=norm((cols.cust>=0?norm(row[cols.cust]):'')||(cols.custCode>=0?norm(row[cols.custCode]):''));
       const loc=invSalesRowLoc(row,cols,{fileName:opts.fileName,sheetName:sh,locHint:sheetHint});
-      const noVal=noCol>=0?String(row[noCol]??'').trim():'';
+      const noRaw=noCol>=0?String(row[noCol]??''):'';
+      const noVal=noRaw.trim();
       const tk=`${loc}|${d}|${noVal}|${invNormText(cust)}`;
       if(name==='부가세'){
         if(!ticketMap.has(tk))ticketMap.set(tk,{vat:0,hasVat:true,rows:[]});
@@ -99,6 +105,15 @@ function invAdjParseSalesWorkbookWithVat(wb,opts={}){
         if((/반품|취소|반출/.test(kind)||num(row[cols.qty])<0)&&va>0)va=-va;
         t.vat+=va;t.hasVat=true;
         continue;
+      }
+      const isSaleKind=['판매','반품'].includes(kind);
+      /* buildSales 의 productIndex 는 '그 장끼의 판매·반품 행(부가세 제외)' 순번 — 수량 0·이름 빈 행도 순번에 포함된다. */
+      let occurrenceKey='';
+      if(exclusions&&isSaleKind){
+        const tkey=keyTicket(loc,d,noRaw,cust);
+        const pIdx=productIdxByTicket.get(tkey)||0;
+        productIdxByTicket.set(tkey,pIdx+1);
+        occurrenceKey=safeId(`itemrow|${tkey}|${pIdx}|${name}`);
       }
       if(!name)continue;
       const qtyRaw=num(row[cols.qty]);
@@ -110,11 +125,13 @@ function invAdjParseSalesWorkbookWithVat(wb,opts={}){
       if(qty<0&&amt>0)amt=-amt;
       const color=cols.color>=0?norm(row[cols.color]):'';
       const size=cols.size>=0?norm(row[cols.size]):'';
-      const isSaleKind=['판매','반품'].includes(kind);
       const rec={d,loc,name,color,size,qty,cust,amt,vat:0,vatApplies:false};
-      out.records.push(rec);
+      const excluded=!!(occurrenceKey&&exclusions[occurrenceKey]);
+      if(excluded){rec.occurrenceKey=occurrenceKey;rec.excludedItem=true;out.excludedRecords.push(rec);if(opts.excludedOut)opts.excludedOut.push(rec);}
+      else out.records.push(rec);
       if(isSaleKind){
         if(!ticketMap.has(tk))ticketMap.set(tk,{vat:0,hasVat:false,rows:[]});
+        /* 제외된 행도 부가세 배분에는 포함해야 남은 행 합계가 '장끼 총액 − 제외 행 금액'과 1원도 어긋나지 않는다. */
         ticketMap.get(tk).rows.push(rec);
       }
     }
@@ -150,8 +167,89 @@ function invAdjAggregateRecords(records){
   }
   return [...map.values()].filter(x=>x.qty!==0||Number(x.amt||0)!==0||Number(x.vat||0)!==0);
 }
-async function invAdjParseJangkiFiles(items){
+/* ── 반영제외(itemOneTimeExclusions) 공통 도우미 ──
+   · occurrenceKey = safeId(`itemrow|${keyTicket(loc,date,no,cust)}|${품목행 순번}|${원본 상품명}`) — js/10-sales-convert.js buildSales 와 같은 규칙.
+   · 반영제외된 행은 판매입력 엑셀(buildSales)뿐 아니라 매출 내역 패널·재고 판매(−)·위쪽 최종매출/판매액/반품액에서도 빠진다.
+   · 금액(gross) = 공급가액 + 부가세. 판매 행은 +, 반품 행(qty<0)은 − 부호 → 일별정산의 판매액/반품액(양수 크기)과 같은 단위로 맞춘다. */
+function invAdjRowGross(r){return Number(r&&r.amt||0)+Number(r&&r.vat||0);}
+function invAdjExclusionBucket(r){
+  const gross=invAdjRowGross(r);const ret=Number(r&&r.qty||0)<0;
+  const cust=String(r&&r.cust||'');const sp=typeof isSampleCustomer==='function'&&isSampleCustomer(cust);
+  const field=sp?(ret?'spReturns':'spSales'):(ret?'returns':'sales');
+  const val=ret?-gross:gross;
+  const shinsang=(r&&r.loc==='store'&&cust.startsWith('신상마켓'))?gross:0;
+  return {field,val,shinsang,gross,ret,sp};
+}
+function invAdjSumContrib(rows){
+  const acc={sales:0,returns:0,spSales:0,spReturns:0,shinsang:0};
+  for(const r of rows||[]){const b=invAdjExclusionBucket(r);acc[b.field]+=b.val;acc.shinsang+=b.shinsang;}
+  return acc;
+}
+function invAdjExclusionNet(rows){ /* 최종매출에서 빠지는 순액(양수 = 최종매출 감소) */
+  const a=invAdjSumContrib(rows);return a.sales-a.returns-a.spSales+a.spReturns;
+}
+function invAdjBuildExclusionSummary(records){
+  /* processAll 에서 반영제외된 행 목록 → { 'YYYYMMDD|loc': {count,saleGross,returnGross,spSaleGross,spReturnGross,shinsangGross,grossTotal} } */
+  const out={};
+  for(const r of records||[]){
+    if(!r||!r.d)continue;
+    const loc=r.loc==='store'?'store':'warehouse';
+    const k=`${r.d}|${loc}`;
+    if(!out[k])out[k]={date:r.d,loc,count:0,saleGross:0,returnGross:0,spSaleGross:0,spReturnGross:0,shinsangGross:0,grossTotal:0};
+    const o=out[k],b=invAdjExclusionBucket({...r,loc});
+    o.count++;o.grossTotal+=b.gross;
+    if(b.sp){if(b.ret)o.spReturnGross+=b.val;else o.spSaleGross+=b.val;}
+    else{if(b.ret)o.returnGross+=b.val;else o.saleGross+=b.val;}
+    if(b.shinsang)o.shinsangGross+=b.shinsang;
+  }
+  return out;
+}
+/* 매출변환 세부금액 상단 카드용: 원본 일별정산(raw) − 반영제외 − 재고 보정(수정·추가·삭제) 델타 계산.
+   · 아래 매출 내역 패널과 같은 행 목록(반영제외 적용 + 보정 적용)에서 델타를 구해 최종매출을 0원 일치로 맞춘다.
+   · 보정·반영제외가 0건인 날짜는 원본 숫자를 그대로 돌려준다(0원 오차). */
+function invAdjJobCardNumbers(entry,rRaw,dateYmd,loc){
+  const raw=rRaw||{};
+  const baseDisplay={
+    sales:Number(raw.sales||0),returns:Number(raw.returns||0),
+    spSales:Number(raw.spSales||0),spReturns:Number(raw.spReturns||0),
+    shinsangMarketAmount:raw.shinsangMarketAmount===undefined?undefined:Number(raw.shinsangMarketAmount||0),
+    finalTotal:Number(raw.finalTotal||0)
+  };
+  const out={ready:false,display:baseDisplay,raw,excludedCount:0,excludedNet:0,adjustedCount:0,changed:false};
+  if(!entry||entry.status!=='ready'||!(entry.rows||[]).length)return out;
+  const isSpCust=c=>typeof isSampleCustomer==='function'&&isSampleCustomer(c);
+  const adjs=(typeof invState!=='undefined'&&invState&&invState.salesAdjustments)||[];
+  const relevantAdjs=adjs.filter(a=>a&&invDashToYmd(a.date)===dateYmd&&(!loc||((a.channel==='store'?'store':'warehouse')===loc)));
+  const excl=(entry.excluded||[]);
+  const exclCount=Number(entry.excludedCount||0)||excl.length;
+  const ex=invAdjSumContrib(excl);
+  const baseRows=(entry.rows||[]).filter(r=>r&&r.d===dateYmd&&(!loc||r.loc===loc));
+  let adjRows=baseRows;
+  try{adjRows=InvCalc.applySalesAdjustments(baseRows,adjs).filter(r=>r&&r.d===dateYmd&&(!loc||r.loc===loc));}catch(e){adjRows=baseRows;}
+  const baseAcc=invAdjSumContrib(baseRows),adjAcc=invAdjSumContrib(adjRows);
+  const dSales=adjAcc.sales-baseAcc.sales,dReturns=adjAcc.returns-baseAcc.returns,dSpSales=adjAcc.spSales-baseAcc.spSales,dSpReturns=adjAcc.spReturns-baseAcc.spReturns;
+  const dShin=adjAcc.shinsang-baseAcc.shinsang;
+  /* 보정·반영제외가 실제로 이 날짜·채널의 숫자를 바꾸지 않으면(0건 포함) 원본 숫자를 그대로 돌려준다(0원 오차). */
+  if(!exclCount&&!dSales&&!dReturns&&!dSpSales&&!dSpReturns&&!dShin){out.ready=true;out.adjustedCount=relevantAdjs.length;return out;}
+  const d={
+    sales:baseDisplay.sales-ex.sales+dSales,
+    returns:baseDisplay.returns-ex.returns+dReturns,
+    spSales:baseDisplay.spSales-ex.spSales+dSpSales,
+    spReturns:baseDisplay.spReturns-ex.spReturns+dSpReturns,
+    finalTotal:0
+  };
+  if(baseDisplay.shinsangMarketAmount!==undefined)d.shinsangMarketAmount=baseDisplay.shinsangMarketAmount-ex.shinsang+dShin;
+  const panelTotal=adjRows.filter(r=>!isSpCust(r.cust||'')).reduce((s,r)=>s+invAdjRowGross(r),0);
+  d.finalTotal=panelTotal; /* 아래 매출 내역 합계(공급가액+부가세, S/P 제외)와 같은 값 */
+  out.ready=true;out.display=d;
+  out.excludedCount=exclCount;out.excludedNet=invAdjExclusionNet(excl);out.adjustedCount=relevantAdjs.length;
+  out.changed=exclCount>0||relevantAdjs.length>0||panelTotal!==baseDisplay.finalTotal;
+  return out;
+}
+async function invAdjParseJangkiFiles(items,opts={}){
   const records=[];
+  const exclusions=(opts&&opts.exclusions)||null;
+  const excludedOut=(opts&&opts.excludedOut)||null;
   for(const it of items||[]){
     const f=it&&it.file?it.file:it;
     const name=(it&&it.name)||(f&&f.name)||'';
@@ -159,14 +257,15 @@ async function invAdjParseJangkiFiles(items){
     try{
       const buf=await f.arrayBuffer();
       const wb=XLSX.read(new Uint8Array(buf),{type:'array'});
-      const parsed=invAdjParseSalesWorkbookWithVat(wb,{fileName:name});
-      records.push(...parsed.records);
+      const parsed=invAdjParseSalesWorkbookWithVat(wb,{fileName:name,exclusions});
+      records.push(...(parsed.records||[]));
+      if(excludedOut&&parsed.excludedRecords&&parsed.excludedRecords.length)excludedOut.push(...parsed.excludedRecords);
     }catch(e){console.warn('매출변환 원본 파일 파싱 실패',name,e);}
   }
   return records;
 }
 async function invAdjLoadJobSalesRows(jobId,dateYmd,loc){
-  let records=[],agg=[];
+  let records=[],agg=[],excluded=[];
   /* 1) 이 브라우저 IndexedDB의 매출변환 작업 — invSyncSalesFromJobs 와 같은 우선순위 */
   let localJob=null;
   try{
@@ -177,11 +276,12 @@ async function invAdjLoadJobSalesRows(jobId,dateYmd,loc){
   }catch(e){console.warn('로컬 매출변환 작업 조회 실패',e);}
   if(localJob){
     const files=[...(localJob.files&&localJob.files.jangki||[])];
-    if(files.length)records=await invAdjParseJangkiFiles(files);
+    const exclusions=(localJob.itemOneTimeExclusions||(localJob.state&&localJob.state.itemOneTimeExclusions)||{});
+    if(files.length)records=await invAdjParseJangkiFiles(files,{exclusions,excludedOut:excluded});
     else records=invAdjRecordsFromStoredSalesRows((localJob.state&&localJob.state.salesRows)||[],(localJob.state&&localJob.state.salesRowMeta)||[],dateYmd,loc);
     if(records.length)agg=invAdjAggregateRecords(records);
   }
-  /* 2) 지금 열려 있는(활성) 매출변환 작업의 현재 변환 결과 */
+  /* 2) 지금 열려 있는(활성) 매출변환 작업의 현재 변환 결과 — buildSales 가 이미 반영제외를 적용한 판매행 */
   if(!agg.length&&typeof activeJobId!=='undefined'&&String(activeJobId)===String(jobId)&&typeof state!=='undefined'&&Array.isArray(state.salesRows)&&state.salesRows.length){
     records=invAdjRecordsFromStoredSalesRows(state.salesRows,state.salesRowMeta||[],dateYmd,loc);
     if(records.length)agg=invAdjAggregateRecords(records);
@@ -192,6 +292,7 @@ async function invAdjLoadJobSalesRows(jobId,dateYmd,loc){
     try{j=(typeof jobCache!=='undefined'?jobCache:[]).find(x=>x&&String(x.id)===String(jobId))||null;}catch(e){}
     if(!j&&typeof getCloudJob==='function'){try{j=await getCloudJob(jobId);}catch(e){}}
     const refs=((j&&j.fileRefs)||[]).filter(r=>r&&r.kind==='jangki');
+    const exclusions=(j&&j.itemOneTimeExclusions)||{};
     if(refs.length&&typeof downloadJobFile==='function'){
       const items=[];
       for(const ref of refs){
@@ -200,10 +301,15 @@ async function invAdjLoadJobSalesRows(jobId,dateYmd,loc){
           if(f)items.push({file:f,name:ref.name||f.name||''});
         }catch(e){console.warn('Firebase 매출변환 파일 내려받기 실패',jobId,ref.name,e);}
       }
-      if(items.length){records=await invAdjParseJangkiFiles(items);if(records.length)agg=invAdjAggregateRecords(records);}
+      if(items.length){records=await invAdjParseJangkiFiles(items,{exclusions,excludedOut:excluded});if(records.length)agg=invAdjAggregateRecords(records);}
     }
   }
-  return agg.filter(r=>r&&r.d===dateYmd&&(!loc||r.loc===loc));
+  const exForDate=excluded.filter(r=>r&&r.d===dateYmd&&(!loc||r.loc===loc));
+  return {
+    rows:agg.filter(r=>r&&r.d===dateYmd&&(!loc||r.loc===loc)),
+    excluded:exForDate.length?invAdjAggregateRecords(exForDate):[],
+    excludedCount:exForDate.length
+  };
 }
 function invAdjEnsureJobSalesRows(jobId,dateYmd,loc){
   const jid=String(jobId||'');
@@ -213,15 +319,15 @@ function invAdjEnsureJobSalesRows(jobId,dateYmd,loc){
   const uid=(typeof invState!=='undefined'&&invState)?(invState.uid||''):'';
   const cur=invAdjJobSalesCache.get(key);
   if(cur&&cur.stamp===stamp&&cur.uid===uid)return cur;
-  const entry={status:'loading',rows:[],error:'',stamp,uid,date:dateYmd,loc:loc||''};
+  const entry={status:'loading',rows:[],excluded:[],excludedCount:0,error:'',stamp,uid,date:dateYmd,loc:loc||''};
   invAdjJobSalesCache.set(key,entry);
-  invAdjLoadJobSalesRows(jid,dateYmd,loc).then(rows=>{
+  invAdjLoadJobSalesRows(jid,dateYmd,loc).then(res=>{
     if(invAdjJobSalesCache.get(key)!==entry)return;
-    entry.status='ready';entry.rows=rows||[];entry.error='';
+    entry.status='ready';entry.rows=(res&&res.rows)||[];entry.excluded=(res&&res.excluded)||[];entry.excludedCount=Number(res&&res.excludedCount||0);entry.error='';
     try{invRefreshSalesAdjustUI();}catch(e){}
   }).catch(e=>{
     if(invAdjJobSalesCache.get(key)!==entry)return;
-    entry.status='error';entry.rows=[];entry.error=(e&&e.message)||String(e||'');
+    entry.status='error';entry.rows=[];entry.excluded=[];entry.excludedCount=0;entry.error=(e&&e.message)||String(e||'');
     try{invRefreshSalesAdjustUI();}catch(e2){}
   });
   return entry;
@@ -328,7 +434,8 @@ function invSalesDatePanelInnerHtml(dateArg,locArg,mountId,closable,jobId){
   }
   const dayRows=allRows.filter(r=>r.d===dateYmd);
   const rows=dayRows.filter(r=>!loc||r.loc===loc);
-  const adjs=(invState.salesAdjustments||[]).filter(a=>invDashToYmd(a.date)===dateYmd)
+  /* 보정 기록·『보정됨 N건』은 이 패널의 날짜 + 창고/매장(loc)에 해당하는 보정만 센다(다른 채널 보정이 섞이지 않게). loc===''이면 전체. */
+  const adjs=(invState.salesAdjustments||[]).filter(a=>invDashToYmd(a.date)===dateYmd&&(!loc||((a.channel==='store'?'store':'warehouse')===loc)))
     .slice().sort((a,b)=>Number(b.createdAtMs||0)-Number(a.createdAtMs||0)||String(b.id||'').localeCompare(String(a.id||'')));
   const mountKey=String(mountId||'');
   const activeMount=!ui.salesAdjMountId||ui.salesAdjMountId===mountKey;
@@ -344,6 +451,10 @@ function invSalesDatePanelInnerHtml(dateArg,locArg,mountId,closable,jobId){
   const spRows=rows.filter(r=>isSpCust(r.cust||''));
   const spSupply=sum(spRows,'amt'),spVat=sum(spRows,'vat'),spTotal=spSupply+spVat;
   const finalSupply=supplyAll-spSupply,finalVat=vatAll-spVat,finalTotal=finalSupply+finalVat;
+  /* 반영제외(itemOneTimeExclusions) — 매출변환 작업 패널에서 읽은 제외 행(판매입력·최종매출·재고 판매(−)에서 빠진다) */
+  const exclRows=(jobSource&&jobEntry&&jobEntry.excluded)||[];
+  const exclCount=jobSource?Number(jobEntry&&jobEntry.excludedCount||0):0;
+  const exclNet=exclCount?invAdjExclusionNet(exclRows):0;
   const wTotal=rows.filter(r=>r.loc==='warehouse'&&!isSpCust(r.cust||'')).reduce((s,x)=>s+rowTotal(x),0);
   const stTotal=rows.filter(r=>r.loc==='store'&&!isSpCust(r.cust||'')).reduce((s,x)=>s+rowTotal(x),0);
   const baseDate=invDashToYmd(invState.settings.baseDate);
@@ -366,11 +477,12 @@ function invSalesDatePanelInnerHtml(dateArg,locArg,mountId,closable,jobId){
       <span class="inv-chip">공급가액 ${invFmtNum(finalSupply)}원</span>
       <span class="inv-chip">부가세 ${invFmtNum(finalVat)}원</span>
       <span class="inv-chip inv-adj-amt">합계 ${invFmtNum(finalTotal)}원</span>
+      ${exclCount?`<span class="inv-badge info" title="반영제외된 품목행은 판매입력 엑셀·최종매출·재고 판매(−)에서 모두 빠집니다.">반영제외 ${invFmtNum(exclCount)}건 · 최종매출 ${exclNet>=0?'−':'+'}${invFmtNum(Math.abs(exclNet))}원</span>`:''}
       ${spRows.length?`<span class="inv-muted inv-small">S/P 제외 ${invFmtNum(new Set(spRows.map(r=>r.cust||'')).size)}곳 · 공급가액 ${invFmtNum(spSupply)}원 · 부가세 ${invFmtNum(spVat)}원 · 합계 ${invFmtNum(spTotal)}원</span>`:''}
       ${loc===''?`<span class="inv-muted inv-small">창고 ${invFmtNum(wTotal)}원 · 매장 ${invFmtNum(stTotal)}원</span>`:''}
-      ${adjs.length?`<span class="inv-badge warn">보정됨 ${adjs.length}건</span>`:'<span class="inv-badge ok">원본 그대로</span>'}`;
+      ${adjs.length?`<span class="inv-badge warn">보정됨 ${adjs.length}건</span>`:(exclCount?'':`<span class="inv-badge ok">원본 그대로</span>`)}`;
   const adjNote=jobSource
-    ?'매출변환 작업의 장끼 상세(판매·반품·부가세 행)를 자동으로 읽어 <b>공급가액 · 부가세 · 합계</b>로 표시합니다. 합계는 위쪽 정산 <b>최종매출</b>(판매액 − 반품액, S/P 제외)과 같은 기준이고, 부가세 행은 재고 수량 차감에 섞지 않습니다(읽기 전용 · 원본 작업 불변). 기본 표시는 <b>수정 후 값</b>이고, 수정·추가·삭제는 재고관리 보정(<b>inventorySalesAdjustments</b>)에만 저장되어 재고 판매(−)·현재고·분석에 바로 반영됩니다.'
+    ?'매출변환 작업의 장끼 상세(판매·반품·부가세 행)를 자동으로 읽어 <b>공급가액 · 부가세 · 합계</b>로 표시합니다. 합계는 위쪽 정산 <b>최종매출</b>(판매액 − 반품액, S/P 제외)과 같은 기준이고, <b>반영제외</b>한 품목행은 합계에서 빠집니다. 부가세 행은 재고 수량 차감에 섞지 않습니다. 기본 표시는 <b>수정 후 값</b>이고, 수정·추가·삭제(<b>inventorySalesAdjustments</b>)와 반영제외는 <b>위쪽 최종매출·재고 판매(−)·현재고·분석</b>에 모두 함께 반영됩니다(읽기 전용 · 원본 작업·일별정산 불변).'
     :'거래처별 매출 목록 — <b>공급가액 · 부가세 · 합계</b>로 표시하고, 기본 표시는 <b>수정 후 값(원본 + 보정 적용)</b>입니다. 재고의 판매(−)·현재고·분석에 즉시 반영되고, 원본 매출변환 데이터는 바뀌지 않습니다.';
   html+=`<div class="inv-adj-head">
     <div class="inv-adj-title">
@@ -386,6 +498,7 @@ function invSalesDatePanelInnerHtml(dateArg,locArg,mountId,closable,jobId){
     </div>
   </div>
   <div class="inv-muted inv-small inv-adj-note">${adjNote}</div>
+  ${exclCount?`<details class="inv-subbox inv-small inv-excl-box"><summary><b>반영제외 ${invFmtNum(exclCount)}건</b> <span class="inv-muted">— 판매입력 엑셀·최종매출·재고 판매(−)에서 제외된 품목행</span></summary><div class="inv-table-wrap"><table class="inv-table inv-small-table"><thead><tr><th>거래처</th><th>품목</th><th>컬러</th><th>사이즈</th><th class="inv-num">수량</th><th class="inv-num">금액(공급가+부가세)</th></tr></thead><tbody>${exclRows.map(r=>`<tr><td>${invEsc(r.cust||'—')}</td><td>${invEsc(r.name||'—')}</td><td>${invEsc(r.color||'')}</td><td>${invEsc(r.size||'')}</td><td class="inv-num">${r.qty<0?invFmtSigned(r.qty):invFmtNum(r.qty)}</td><td class="inv-num">${invFmtNum(invAdjRowGross(r))}원</td></tr>`).join('')}</tbody></table></div></details>`:''}
   <div class="inv-inline-status inv-adj-status ${ui.salesAdjStatus?'':'hidden'}">${invEsc(ui.salesAdjStatus||'')}</div>
   ${beforeBase?`<div class="inv-alert info inv-small">기초재고 기준일(${invEsc(invYmdToDash(baseDate))}) 이전 날짜라 현재고 차감에는 반영되지 않습니다. (보정 기록은 저장됩니다)</div>`:''}`;
   html+=invAdjDatalistsHtml();
@@ -514,6 +627,8 @@ function invRenderAdjMounts(){
     if(!inner)continue;
     inner.innerHTML=invSalesDatePanelInnerHtml(date,loc,el.id||'',closable,jobId);
   }
+  /* 매출변환 세부금액 패널: 데이터 로드·보정 저장이 끝나면 위쪽 최종매출 카드도 같은 값으로 다시 그린다. */
+  try{if(typeof jobSalesDetailRefreshCard==='function')jobSalesDetailRefreshCard();}catch(e){}
 }
 function invRefreshSalesAdjustUI(){
   try{
