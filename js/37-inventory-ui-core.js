@@ -1183,6 +1183,7 @@ function invSalesColsFromHeader(row){
   };
   return {
     date:find(['일자','판매일','날짜','DATE']),
+    no:find(['No.','NO','번호','전표번호'],false),
     kind:find(['구분','거래유형'],false),
     name:find(['상품명','품목명','품목코드','STYLE','품목']),
     color:find(['컬러','색상','COLOR']),
@@ -1222,25 +1223,36 @@ function invParseSalesWorkbook(wb,opts={}){
     /* 파일명/시트명 힌트: 시트명에 매장/창고가 있으면 locHint로 */
     const sheetHint=/매장|store/i.test(sh)?'store':(/창고|warehouse/i.test(sh)?'warehouse':'');
     let count=0;
+    const exclusions=(opts.exclusions&&Object.keys(opts.exclusions).length)?opts.exclusions:null;
+    const productIdxByTicket=new Map();
     for(let i=hi+1;i<aoa.length;i++){
       const row=aoa[i]||[];
-      const name=norm(row[cols.name]);
-      if(!name)continue;
       const d=invParseDateCell(row[cols.date]);
       if(!d)continue;
-      const qtyRaw=num(row[cols.qty]);
-      if(!qtyRaw)continue;
-      const kind=cols.kind>=0?norm(row[cols.kind]):'';
-      let qty=qtyRaw;
-      if(/반품|취소|반출/.test(kind))qty=-Math.abs(qty);
-      else if(/판매|출고/.test(kind))qty=Math.abs(qty);
+      const name=norm(row[cols.name]);
       if(name==='부가세')continue;
-      let amt=cols.amt>=0?num(row[cols.amt]):0;
-      if(qty<0&&amt>0)amt=-amt;
+      const kind=cols.kind>=0?norm(row[cols.kind]):'';
       const loc=invSalesRowLoc(row,cols,{fileName:opts.fileName,sheetName:sh,locHint:sheetHint});
       let cust='';
       if(cols.cust>=0)cust=norm(row[cols.cust]);
       if(!cust&&cols.custCode>=0)cust=norm(row[cols.custCode]);
+      /* v5.02: '반영제외'(itemOneTimeExclusions) — buildSales 와 같은 occurrenceKey 규칙으로 이 행을 재고 판매(−)에서도 뺀다. */
+      const isSaleKind=['판매','반품'].includes(kind);
+      if(exclusions&&isSaleKind){
+        const tkey=keyTicket(loc,d,cols.no>=0?String(row[cols.no]??''):'',cust);
+        const pIdx=productIdxByTicket.get(tkey)||0;
+        productIdxByTicket.set(tkey,pIdx+1);
+        const occKey=safeId(`itemrow|${tkey}|${pIdx}|${name}`);
+        if(exclusions[occKey])continue;
+      }
+      if(!name)continue;
+      const qtyRaw=num(row[cols.qty]);
+      if(!qtyRaw)continue;
+      let qty=qtyRaw;
+      if(/반품|취소|반출/.test(kind))qty=-Math.abs(qty);
+      else if(/판매|출고/.test(kind))qty=Math.abs(qty);
+      let amt=cols.amt>=0?num(row[cols.amt]):0;
+      if(qty<0&&amt>0)amt=-amt;
       const color=cols.color>=0?norm(row[cols.color]):'';
       const size=cols.size>=0?norm(row[cols.size]):'';
       out.records.push({d,loc,name,color,size,qty,cust:norm(cust),amt});
@@ -1322,6 +1334,7 @@ async function invSyncSalesFromJobs(){
       const summary=(job.state&&job.state.salesSummary)||job.salesSummary||[];
       if(baseDate&&summary.length&&summary.every(s=>invDashToYmd(s.date)&&invDashToYmd(s.date)<baseDate))continue;
       const files=[...(job.files&&job.files.jangki||[])];
+      const exclusions=(job.itemOneTimeExclusions||(job.state&&job.state.itemOneTimeExclusions)||{});
       let records=[];
       let sourceLabel='매출변환(로컬 원본)';
       if(files.length){
@@ -1329,7 +1342,7 @@ async function invSyncSalesFromJobs(){
           try{
             const buf=await f.arrayBuffer();
             const wb=XLSX.read(new Uint8Array(buf),{type:'array'});
-            const parsed=invParseSalesWorkbook(wb,{fileName:f.name||''});
+            const parsed=invParseSalesWorkbook(wb,{fileName:f.name||'',exclusions});
             records.push(...parsed.records);
           }catch(e){console.warn('매출변환 원본 파일 파싱 실패',f.name,e);}
         }
@@ -1363,6 +1376,7 @@ async function invSyncSalesFromJobs(){
           if(baseDate&&summary.length&&summary.every(s=>invDashToYmd(s.date)&&invDashToYmd(s.date)<baseDate))continue;
           const refs=(job.fileRefs||[]).filter(r=>r.kind==='jangki');
           if(!refs.length)continue;
+          const exclusions=(job.itemOneTimeExclusions||{});
           invState.ui.salesSyncStatus=`Firebase 작업 "${job.name||job.id}" 원본 불러오는 중…`;
           const records=[];
           for(const ref of refs){
@@ -1370,7 +1384,7 @@ async function invSyncSalesFromJobs(){
               const f=await downloadJobFile(job.id,ref);
               const buf=await f.arrayBuffer();
               const wb=XLSX.read(new Uint8Array(buf),{type:'array'});
-              const parsed=invParseSalesWorkbook(wb,{fileName:ref.name||f.name||''});
+              const parsed=invParseSalesWorkbook(wb,{fileName:ref.name||f.name||'',exclusions});
               records.push(...parsed.records);
             }catch(e){console.warn('Firebase 매출변환 파일 파싱 실패',job.id,ref.name,e);}
           }

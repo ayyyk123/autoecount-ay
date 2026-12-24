@@ -327,7 +327,7 @@ function renderIssues(issues,meta){
       let action=esc(x.detail||'');
 
       if(x.type==='품목 미매칭'){
-        action=`<div class="itemmatch"><input id="itemmatch_${i}" list="itemChoices" placeholder="매칭할 품목코드 입력 (직접 코드 가능)"><button class="btn light" onclick="saveItemAliasOnce(${i},'${escAttr(x.value)}')">이번만 이 품목으로 매칭</button><button class="btn light" onclick="saveItemAlias(${i},'${escAttr(x.value)}')">앞으로 이 품목으로 매칭</button><button class="btn danger" onclick="excludeItemOnce('${escAttr(x.occurrenceKey||'')}','${escAttr(x.value)}','${escAttr(x.detail||'')}')">반영제외</button></div><div class="small">${esc(x.detail||'')} · 반영제외는 <b>이 건만</b> 판매입력에서 뺍니다.</div>`;
+        action=`<div class="itemmatch"><input id="itemmatch_${i}" list="itemChoices" placeholder="매칭할 품목코드 입력 (직접 코드 가능)"><button class="btn light" onclick="saveItemAliasOnce(${i},'${escAttr(x.value)}')">이번만 이 품목으로 매칭</button><button class="btn light" onclick="saveItemAlias(${i},'${escAttr(x.value)}')">앞으로 이 품목으로 매칭</button><button class="btn danger" onclick="excludeItemOnce('${escAttr(x.occurrenceKey||'')}','${escAttr(x.value)}','${escAttr(x.detail||'')}')">반영제외</button></div><div class="small">${esc(x.detail||'')} · 반영제외는 <b>이 건만</b> 판매입력·최종매출·재고 판매(−)에서 모두 뺍니다.</div>`;
       }else if(x.type.includes('거래처')&&x.type.includes('미매칭')){
         action=`<div class="customerMatch"><input id="customermatch_${i}" list="customerChoices" placeholder="거래처코드 입력 (리스트에 없어도 직접 지정 가능)"><button class="btn light" onclick="saveCustomerAlias(${i},'${escAttr(x.value)}')">앞으로 이 거래처로 매칭</button></div><div class="small">${esc(x.detail||'')}</div>`;
       }else if(x.type==='S/P·SP 거래처 매출 입력선택'){
@@ -516,7 +516,7 @@ async function excludeItemOnce(occurrenceKey,alias,detail){
     const rowKey=norm(occurrenceKey);
     if(!rowKey)throw new Error('제외할 품목 건을 찾지 못했습니다.');
     const where=detail?`\n${detail}`:'';
-    if(!confirm(`"${alias}" 품목 중 이 건만 판매입력에서 제외할까요?${where}\n\n같은 품목명의 다른 건은 그대로 유지됩니다.`))return;
+    if(!confirm(`"${alias}" 품목 중 이 건만 판매입력·최종매출·재고 판매(−)에서 제외할까요?${where}\n\n같은 품목명의 다른 건은 그대로 유지됩니다.\n매출 내역·최종매출·재고 판매(−)에서도 빠지고, 원본 장끼/일별정산 파일은 그대로 보존됩니다.`))return;
 
     currentItemOneTimeExclusions[rowKey]={
       occurrenceKey:rowKey,
@@ -535,7 +535,7 @@ async function excludeItemOnce(occurrenceKey,alias,detail){
     },{merge:true});
 
     await processAll(state.parsed?.ticketOverrides||{});
-    $('statusBox').innerHTML=`<p class="warn">✓ <b>${esc(alias)}</b> 중 <b>${esc(detail||'선택한 1건')}</b>만 반영제외했습니다. 같은 품목명의 다른 건은 그대로 유지됩니다.</p>`;
+    $('statusBox').innerHTML=`<p class="warn">✓ <b>${esc(alias)}</b> 중 <b>${esc(detail||'선택한 1건')}</b>만 반영제외했습니다. 같은 품목명의 다른 건은 그대로 유지됩니다. · 매출 내역·최종매출·재고 판매(−)에서도 빠졌습니다.</p>`;
   }catch(e){alert(e.message||e)}
 }
 window.excludeItemOnce=excludeItemOnce;

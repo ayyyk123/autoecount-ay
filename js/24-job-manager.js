@@ -236,6 +236,9 @@ function compactJobRecord(st,old={}){
     updatedAtMs:Date.now(),
     downloads:old.downloads||{},
     salesSummary:aggregateJobSales(st),
+    /* v5.02: 위쪽 최종매출·판매액·반품액 = 일별정산 원본 − 반영제외, salesSummaryOriginal = 원본 일별정산 요약(원본 보존 · '원본 ○○원' 병기용) */
+    salesSummaryOriginal:aggregateJobSales({settlementSummaries:(st.settlementSummariesOriginal||st.settlementSummaries||[])}),
+    itemExclusionSummary:st.itemExclusionSummary||{},
     ticketSales:purchaseSlipTicketSnapshot(st),
     specialTicketSummary:buildSpecialTicketSnapshot(st),
     metrics:jobMetrics(st),
@@ -589,27 +592,15 @@ async function showJobSalesDetail(id,date,loc){
     }
   }
 
-  const m=v=>Number(v||0).toLocaleString('ko-KR');
   box.dataset.detailKey=key;
   box.classList.remove('hidden');
-
-  const shinsang = loc==='store'
-    ? `<div><small>신상마켓 금액</small><b>${m(r.shinsangMarketAmount)}원</b></div>`
-    : '';
 
   let specialRows=specialTicketRowsForJob(j,date,loc);
   // 막 재계산한 직후 캐시 반영 지연이 생기는 경우 현재 state에서 즉시 사용
   if(!specialRows.length&&activeJobId===id)specialRows=specialTicketRowsFromCurrentState(date,loc);
 
   box.innerHTML=`<div class="jobSalesDetailHead"><b>${fmtJobDate(r.date)} · ${r.loc==='store'?'매장':'창고'} 세부금액</b></div>
-    <div class="jobSalesDetailGrid">
-      <div><small>판매액</small><b>${m(r.sales)}원</b></div>
-      <div><small>반품액</small><b>${m(r.returns)}원</b></div>
-      <div><small>S/P 판매액</small><b>${m(r.spSales)}원</b></div>
-      <div><small>S/P 반품액</small><b>${m(r.spReturns)}원</b></div>
-      ${shinsang}
-      <div><small>최종매출</small><b>${m(r.finalTotal)}원</b></div>
-    </div>
+    ${jobSalesDetailGridHtml(j,r,date,loc)}
     ${renderJobSpecialTickets(specialRows)}`;
   /* 기존 세부금액·샘플·택배비·화물비 표시는 그대로 두고, 그 아래에 매출 보정(수정·추가·삭제) 섹션을 별도로 붙인다.
      패널을 새로 열 때마다 거래처 세부내역은 기본 접힘으로 시작한다. */
@@ -618,6 +609,65 @@ async function showJobSalesDetail(id,date,loc){
     box.innerHTML+=invSalesDatePanelHtml(date,loc,'invJobSalesAdjMount',false,id);
   }
 }
+/* 매출변환 세부금액 상단 카드: 원본 일별정산(salesSummaryOriginal) 기준 + 아래 패널과 같은 보정·반영제외 적용 합계.
+   · 보정·반영제외가 없으면 원본과 1원도 다르지 않은 숫자를 그대로 보여 준다.
+   · 달라지면 작게 '원본 ○○원 (차이)' 병기. 아래 패널 데이터 로드가 끝나면 jobSalesDetailRefreshCard()가 카드만 다시 그린다. */
+function jobSalesDetailRawRow(job,date,loc){
+  const raw=(job&&Array.isArray(job.salesSummaryOriginal))?job.salesSummaryOriginal:null;
+  if(!raw)return null;
+  return raw.find(x=>String(x.date)===String(date)&&x.loc===loc)||null;
+}
+function jobSalesDetailGridHtml(job,r,date,loc){
+  const m=v=>Number(v||0).toLocaleString('ko-KR');
+  const raw=jobSalesDetailRawRow(job,date,loc)||r; /* 원본 일별정산 기준 */
+  let card=null;
+  try{
+    if(typeof invAdjJobCardNumbers==='function'&&typeof invAdjJobSalesCache!=='undefined'){
+      const entry=invAdjJobSalesCache.get(invAdjJobSalesKey(job.id,date,loc));
+      card=invAdjJobCardNumbers(entry,raw,date,loc);
+    }
+  }catch(e){card=null;}
+  const d=(card&&card.ready)?card.display:{sales:r.sales,returns:r.returns,spSales:r.spSales,spReturns:r.spReturns,shinsangMarketAmount:r.shinsangMarketAmount,finalTotal:r.finalTotal};
+  const origTotal=Number(raw.finalTotal||0),shownTotal=Number(d.finalTotal||0),diff=shownTotal-origTotal;
+  const shinsang=loc==='store'?`<div><small>신상마켓 금액</small><b>${m(d.shinsangMarketAmount)}원</b></div>`:'';
+  const origNote=(origTotal!==shownTotal)?`<small class="jobSalesDetailOrig">원본 ${m(origTotal)}원 (${diff<0?'−':'+'}${m(Math.abs(diff))})</small>`:'';
+  const notes=[];
+  if(card&&card.ready&&card.excludedCount)notes.push(`<div class="small jobSalesDetailNote">반영제외 ${m(card.excludedCount)}건이 판매액·반품액·최종매출에서 빠졌습니다.</div>`);
+  if(card&&card.ready&&card.adjustedCount)notes.push(`<div class="small jobSalesDetailNote">재고관리 보정 ${m(card.adjustedCount)}건이 반영된 값입니다.</div>`);
+  if(!card||!card.ready)notes.push(`<div class="small jobSalesDetailNote">아래 매출 내역의 보정·반영제외를 반영해 다시 계산 중…</div>`);
+  return `<div class="jobSalesDetailGrid">
+      <div><small>판매액</small><b>${m(d.sales)}원</b></div>
+      <div><small>반품액</small><b>${m(d.returns)}원</b></div>
+      <div><small>S/P 판매액</small><b>${m(d.spSales)}원</b></div>
+      <div><small>S/P 반품액</small><b>${m(d.spReturns)}원</b></div>
+      ${shinsang}
+      <div><small>최종매출</small><b class="jobSalesDetailFinal">${m(shownTotal)}원</b>${origNote}</div>
+    </div>${notes.join('')}`;
+}
+function jobSalesDetailRefreshCard(){
+  const box=document.getElementById('jobSalesDetail');
+  if(!box||box.classList.contains('hidden'))return;
+  const key=box.dataset.detailKey||'';
+  if(!key)return;
+  const parts=key.split('|');
+  if(parts.length<3)return;
+  const loc=parts[parts.length-1],date=parts[parts.length-2],id=parts.slice(0,-2).join('|');
+  const j=jobCache.find(x=>x.id===id);
+  if(!j)return;
+  const r=salesForJob(j).find(x=>String(x.date)===String(date)&&x.loc===loc);
+  if(!r)return;
+  const grid=box.querySelector('.jobSalesDetailGrid');
+  if(!grid)return;
+  const holder=document.createElement('div');
+  holder.innerHTML=jobSalesDetailGridHtml(j,r,date,loc);
+  const newGrid=holder.querySelector('.jobSalesDetailGrid');
+  if(!newGrid)return;
+  box.querySelectorAll('.jobSalesDetailNote').forEach(n=>n.remove());
+  grid.replaceWith(newGrid);
+  let ref=newGrid;
+  for(const n of holder.querySelectorAll('.jobSalesDetailNote')){ref.insertAdjacentElement('afterend',n);ref=n;}
+}
+window.jobSalesDetailRefreshCard=jobSalesDetailRefreshCard;
 async function downloadJobOutput(id,type){try{await activateJob(id);if(type==='sales')downloadSales(id);else if(type==='cash')downloadCash(id);else if(type==='receipt')await downloadCashReceipt(id)}catch(e){showError(e)}}
 function setupJobListResize(){const v=$('jobListViewport'),h=$('jobResizeHandle');if(!v||!h)return;const saved=Number(localStorage.getItem(JOB_LIST_HEIGHT_KEY));if(saved>=150&&saved<=720)v.style.height=saved+'px';h.addEventListener('pointerdown',e=>{e.preventDefault();const y=e.clientY,hh=v.getBoundingClientRect().height;h.setPointerCapture(e.pointerId);const move=ev=>v.style.height=Math.max(150,Math.min(720,hh+(ev.clientY-y)))+'px';const up=ev=>{h.releasePointerCapture(ev.pointerId);localStorage.setItem(JOB_LIST_HEIGHT_KEY,String(Math.round(v.getBoundingClientRect().height)));h.removeEventListener('pointermove',move);h.removeEventListener('pointerup',up)};h.addEventListener('pointermove',move);h.addEventListener('pointerup',up)})}
 
