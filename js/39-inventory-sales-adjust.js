@@ -614,7 +614,7 @@ let invAdjLoadPromise=null;
 function invEnsureInventoryLoadedForAdjust(){
   if(invState.loaded||invAdjLoadPromise)return;
   if(typeof invLoadAll!=='function')return;
-  invAdjLoadPromise=invLoadAll().then(()=>{invAdjLoadPromise=null;try{invRenderAdjMounts();}catch(e){}}).catch(e=>{invAdjLoadPromise=null;});
+  invAdjLoadPromise=invLoadAll().then(()=>{invAdjLoadPromise=null;try{invRenderAdjMounts();}catch(e){}try{if(typeof refreshJobListSalesAmounts==='function')refreshJobListSalesAmounts();}catch(e){}}).catch(e=>{invAdjLoadPromise=null;});
 }
 function invRenderAdjMounts(){
   const mounts=document.querySelectorAll('[data-inv-adj-mount]');
@@ -635,6 +635,8 @@ function invRefreshSalesAdjustUI(){
     if(typeof invRenderCurrentTable==='function'&&invState.ui.viewMode==='sales'&&document.getElementById('invCurrentTableHost'))invRenderCurrentTable();
   }catch(e){}
   invRenderAdjMounts();
+  /* 재고관리 보정 저장·매출변환 원본 로드가 끝나면 작업 목록의 매출액도 세부금액 카드와 같은 값으로 다시 그린다. */
+  try{if(typeof refreshJobListSalesAmounts==='function')refreshJobListSalesAmounts();}catch(e){}
 }
 function invSalesAdjSetStatus(msg){
   invState.ui.salesAdjStatus=msg||'';
