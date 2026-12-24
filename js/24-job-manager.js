@@ -473,10 +473,81 @@ function jobFixedSort(a,b){
   if(nameCmp)return nameCmp;
   return String(a.id||'').localeCompare(String(b.id||''));
 }
+/* ── 작업 목록 '매출액' 열 = 세부금액 상단 카드(보정 + 반영제외 반영)와 같은 값 ──
+   · 세부금액 카드(jobSalesDetailGridHtml → invAdjJobCardNumbers)와 같은 계산을 공유해
+     목록 매출액 · 세부금액 최종매출 · 매출 내역 합계 3곳이 0원 일치한다.
+   · 기준은 원본 일별정산(salesSummaryOriginal, 없으면 salesSummary)이고, 달라지면 숫자 아래
+     작게 '원본 ○○원'을 병기한다(보정·반영제외가 없으면 원본과 1원도 다르지 않다).
+   · PR #10 이전에 저장돼 salesSummary 에 아직 보정 전 금액만 있는 예전 작업도,
+     itemOneTimeExclusions(반영제외) 또는 재고관리 보정(invState.salesAdjustments)이 있는 날짜·채널은
+     매출변환 원본(장끼)을 자동으로 읽어(invAdjEnsureJobSalesRows) 클릭하기 전부터 목록 숫자를 맞춰 둔다. */
+function jobRowExclusionCount(job,dateYmd,loc){
+  try{
+    const maps=[job&&job.itemOneTimeExclusions,job&&job.state&&job.state.itemOneTimeExclusions];
+    for(const ex of maps){
+      if(!ex)continue;
+      for(const k of Object.keys(ex)){
+        let s=String(k);try{s=decodeURIComponent(s);}catch(e){}
+        if(s.startsWith(`itemrow|${loc}|${dateYmd}|`))return 1;
+      }
+    }
+  }catch(e){}
+  return 0;
+}
+function jobRowAdjustmentCount(dateYmd,loc){
+  try{
+    const list=(typeof invState!=='undefined'&&invState&&invState.salesAdjustments)||[];
+    let n=0;
+    for(const a of list){
+      if(!a)continue;
+      const d=typeof invDashToYmd==='function'?invDashToYmd(a.date):String(a.date||'').replace(/\D/g,'');
+      if(d!==dateYmd)continue;
+      if((a.channel==='store'?'store':'warehouse')===loc)n++;
+    }
+    return n;
+  }catch(e){return 0;}
+}
+function jobListSalesView(job,r){
+  const date=String(r.date||''),loc=r.loc==='store'?'store':(r.loc==='warehouse'?'warehouse':'');
+  const origRow=(typeof jobSalesDetailRawRow==='function'?jobSalesDetailRawRow(job,date,loc):null);
+  const raw=origRow||r;
+  const rawTotal=Number(raw.finalTotal||0);
+  let entry=null,card=null;
+  try{
+    if(typeof invAdjJobSalesCache!=='undefined'&&typeof invAdjJobSalesKey==='function'&&job.id){
+      entry=invAdjJobSalesCache.get(invAdjJobSalesKey(job.id,date,loc))||null;
+      if(entry&&typeof invAdjJobCardNumbers==='function')card=invAdjJobCardNumbers(entry,raw,date,loc);
+    }
+  }catch(e){card=null;}
+  const ready=!!(card&&card.ready);
+  const shown=ready?Number((card.display||{}).finalTotal||0):Number(r.finalTotal||0);
+  const hasExcl=jobRowExclusionCount(job,date,loc)>0;
+  const hasAdj=jobRowAdjustmentCount(date,loc)>0;
+  /* salesSummaryOriginal 이 있고 salesSummary 와 다르면 이미 일별정산에 반영제외가 적용된 새 작업(PR #10 이후 저장) —
+     목록 숫자가 이미 맞으므로 원본을 새로 받지 않는다. 예전 작업(원본 요약 없음)이나 아직 반영 전이면 원본(장끼)을 읽어 맞춘다. */
+  const exclAlreadyInSummary=!!origRow&&Number(r.finalTotal||0)!==rawTotal;
+  const needLoad=!ready&&((hasExcl&&!exclAlreadyInSummary)||hasAdj);
+  if(needLoad&&job.id&&typeof invAdjEnsureJobSalesRows==='function'){
+    try{invAdjEnsureJobSalesRows(job.id,date,loc);}catch(e){}
+  }
+  return {date,loc,rawTotal,shown,changed:Number(shown)!==Number(rawTotal),ready,hasExcl,hasAdj,needLoad};
+}
+function refreshJobListSalesAmounts(){
+  const box=$('jobListTable');
+  if(!box||!user)return;
+  const v=$('jobListViewport');
+  const top=v?v.scrollTop:0;
+  renderJobList();
+  if(v)v.scrollTop=top;
+}
+window.refreshJobListSalesAmounts=refreshJobListSalesAmounts;
 function renderJobList(){
   const box=$('jobListTable');if(!box)return;
   if(!user){box.innerHTML='<div class="jobEmpty">로그인하면 Firebase에 저장된 작업목록을 불러옵니다.</div>';return}
   if(!jobCache.length){box.innerHTML='<div class="jobEmpty">아직 Firebase에 저장된 매출변환 작업이 없습니다.</div>';return}
+  /* 재고관리 보정(invState.salesAdjustments)이 아직 안 불러졌으면 불러온 뒤 목록 숫자를 다시 맞춘다. */
+  try{if(typeof invState!=='undefined'&&invState&&!invState.loaded&&typeof invEnsureInventoryLoadedForAdjust==='function')invEnsureInventoryLoadedForAdjust();}catch(e){}
+  const _view=$('jobListViewport'),_top=_view?_view.scrollTop:0;
   const jobs=[...jobCache].sort(jobFixedSort);
   let h='<table class="jobTable"><thead><tr><th>상태</th><th>작업</th><th>일자</th><th>구분</th><th>매출액</th><th>현금영수증변환</th><th>현금입력변환</th><th>판매입력변환</th><th title="파일명을 누르면 Firebase에 저장된 원본을 다시 다운로드합니다.">참고자료 ↓</th></tr></thead><tbody>';
   for(const job of jobs){
@@ -489,7 +560,8 @@ function renderJobList(){
         h+=`<td rowspan="${rs}"><button class="jobNameBtn" onclick="openJobAll('${job.id}')">${esc(job.name||'매출변환')}</button><span class="jobSub">매출변환</span><button class="jobDeleteBtn" onclick="deleteFirebaseJob('${job.id}')">${_req.allDone?'Firebase 자료삭제':'잘못된 작업 삭제'}</button>${_req.allDone?'':'<div class="jobDeleteHint">다운로드 미완료여도 삭제 가능 · 연결된 미처리 일반- 자료도 함께 정리</div>'}</td>`;
       }
       h+=`<td><button type="button" class="inv-date-link" onclick="showJobSalesDetail('${job.id}','${r.date}','${r.loc}')" title="날짜를 누르면 이 날짜의 거래처별 매출 수정·추가·삭제 패널이 열립니다">${fmtJobDate(r.date)}</button></td><td>${r.loc==='store'?'매장':r.loc==='warehouse'?'창고':''}</td>`;
-      h+=`<td><button class="jobAmountBtn" onclick="showJobSalesDetail('${job.id}','${r.date}','${r.loc}')">${Number(r.finalTotal||0).toLocaleString('ko-KR')}</button></td>`;
+      const sv=jobListSalesView(job,r);
+      h+=`<td><button class="jobAmountBtn" onclick="showJobSalesDetail('${job.id}','${r.date}','${r.loc}')">${Number(sv.shown||0).toLocaleString('ko-KR')}</button>${sv.changed?`<small class="jobAmountOrig" title="보정·반영제외 전 원본 일별정산 최종매출">원본 ${Number(sv.rawTotal||0).toLocaleString('ko-KR')}</small>`:''}</td>`;
       if(i===0){
         h+=`<td rowspan="${rs}">${jobOutputCell(job,'receipt')}</td>`;
         h+=`<td rowspan="${rs}">${jobOutputCell(job,'cash')}</td>`;
@@ -501,6 +573,7 @@ function renderJobList(){
   }
   h+='</tbody></table>';
   box.innerHTML=h;
+  if(_view)_view.scrollTop=_top;
 }
 
 async function recordJobDownload(id,type){
