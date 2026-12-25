@@ -212,7 +212,7 @@ function renderSpecialTicketPanel(title,rows,type){
         <div class="jobSpecialTotal">${type==='sample'?'장끼 표시금액':'해당 항목 합계'} <b>${Number(total||0).toLocaleString('ko-KR')}원</b></div>
       </div>`;
     }).join('');
-  return `<details class="jobSpecialPanel" open>
+  return `<details class="jobSpecialPanel">
     <summary><span>${esc(title)}</span><span class="jobSpecialCount">${count}</span></summary>
     <div class="jobSpecialBody">${body}</div>
   </details>`;

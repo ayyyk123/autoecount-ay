@@ -1,5 +1,7 @@
 /* js/32-init.js — 앱 초기화(각 화면 setup 호출)
    구 index.html 인라인 스크립트 L14538~L14559 (실행 순서 유지용 파일) */
+// 기본 접힘: 앱을 새로 열 때마다 저장된 열림 기록을 무시하고 모든 접기 영역을 접힘으로 시작한다(순서는 유지).
+if(typeof resetMenuCollapsePrefsOnStart==='function')resetMenuCollapsePrefsOnStart();
 setupArUI();
 if($('arAutoDatesV486'))$('arAutoDatesV486').addEventListener('change',ev=>{
   arAutoFirstDatesV486=!!ev.target.checked;

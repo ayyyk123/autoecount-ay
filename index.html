@@ -150,7 +150,7 @@
     <div id="rulesSummary" class="rulesSummary"></div>
 
 
-    <details class="rulesBox" id="rulesCustomerUpdateReviewBox" open hidden>
+    <details class="rulesBox" id="rulesCustomerUpdateReviewBox" hidden>
       <summary>거래처리스트 변경 검토 <span id="rulesCustomerReviewTabCount" class="reviewPendingCount"></span></summary>
       <div class="rulesHint">업데이트한 거래처리스트의 변경사항을 <b>개별 또는 체크박스로 여러 건 선택</b>해서 검토해. 선택 결과는 저장되지만 <b>아래 적용 버튼을 누르기 전까지 운영 규칙은 변경되지 않아.</b></div>
       <div id="rulesCustomerUpdateReviewSummary" class="ruleAuditSummary"></div>
@@ -174,7 +174,7 @@
       </div>
     </details>
 
-    <details class="rulesBox" id="rulesCustomerAuditBox" open>
+    <details class="rulesBox" id="rulesCustomerAuditBox">
       <summary>장끼 거래처명 중복·유사명 검토</summary>
       <div class="rulesHint">장끼 거래처명 기준으로 <b>하나의 이름에 여러 이카운트 코드</b>, <b>여러 장끼명이 동일 코드</b>, <b>브랜드두 / 브랜드두(두두) 같은 유사명</b>을 찾습니다. 이름이 비슷하다고 자동으로 합치거나 기존 규칙을 삭제하지 않습니다. <b>신상마켓 거래처는 유사명 검사에서 제외</b>합니다. 실제 서로 다른 거래처는 <b>체크박스로 여러 건 선택해 한 번에 확정</b>하거나 개별 확정할 수 있습니다. 검토완료 필터에서 판정 취소도 가능합니다. 이카운트명과 장끼명이 다른 <b>동일 거래처의 정상적인 기본 연결</b>은 중복에서 제외합니다.</div>
       <div class="rulesToolbar">
@@ -194,7 +194,7 @@
       <div id="rulesCustomerAuditList" class="ruleAuditList"></div>
     </details>
 
-    <details class="rulesBox" id="rulesCustomerBox" open>
+    <details class="rulesBox" id="rulesCustomerBox">
       <summary>거래처 매칭 규칙</summary>
       <div class="rulesHint"><b>기준정보 자동규칙은 계층그룹명이 설정된 거래처만 표시합니다.</b> 매출변환 중 신규 거래처를 직접 매칭한 경우에는 그룹명 설정 전에도 연결을 저장·유지합니다. 판매입력 엑셀의 <b>장끼 거래처명</b>을 기준으로 최신 적용일에 맞는 거래처코드를 표시합니다. 변경 전 코드는 이력에서 볼 수 있습니다. 삭제한 규칙은 기본 목록에서 숨기고 재등장하지 않습니다.</div>
       <div class="rulesEditRow">
@@ -212,7 +212,7 @@
       <div id="rulesCustomerList" class="rulesTableWrap"></div>
     </details>
 
-    <details class="rulesBox" id="rulesItemBox" open>
+    <details class="rulesBox" id="rulesItemBox">
       <summary>품목 매칭 규칙</summary>
       <div class="rulesHint">품목 기준정보의 <b>품목명 → 품목코드</b> 자동연결과 Firebase 품목 매칭을 모두 보여줍니다. 수기로 새 규칙을 추가하거나 기존 규칙을 다른 코드로 수정할 수 있습니다.</div>
       <div class="rulesEditRow">
@@ -230,7 +230,7 @@
       <div id="rulesItemList" class="rulesTableWrap"></div>
     </details>
 
-    <details class="rulesBox" id="rulesVatBox" open>
+    <details class="rulesBox" id="rulesVatBox">
       <summary>VAT 거래처 규칙 · 1.1 계산</summary>
       <div class="rulesHint"><b>현재규칙 보기 버튼 없이</b> 전체 규칙이 아래 목록에 바로 표시됩니다. 규칙은 <b>장끼명 한 줄</b>로 저장되며, 장끼명 규칙 → 이카운트명·코드로 옛날 저장된 규칙 → 기존 학습규칙 → 신상마켓 기본규칙 순으로 적용합니다.</div>
       <div class="rulesEditRow">

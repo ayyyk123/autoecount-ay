@@ -407,9 +407,10 @@ function arColumnWidth(key){arLoadColumnWidths();return Math.round(Number(arStat
 function arSaveColumnWidths(){try{localStorage.setItem(AR_COLUMN_WIDTH_KEY,JSON.stringify(arState.columnWidths||{}))}catch(e){}}
 function arTableWidth(){return arColumnOrder().reduce((s,k)=>s+arColumnWidth(k),0)}
 window.arStartResize=function(ev,key){ev.preventDefault();ev.stopPropagation();const startX=ev.clientX,startW=arColumnWidth(key);const move=e=>{const w=Math.max(60,Math.min(500,Math.round(startW+(e.clientX-startX))));arState.columnWidths[key]=w;document.querySelectorAll(`col[data-ar-col="${CSS.escape(key)}"]`).forEach(c=>c.style.width=w+'px');const tw=arTableWidth();document.querySelectorAll('.arDataTable').forEach(t=>{t.style.width=tw+'px';t.style.minWidth=tw+'px'})};const up=()=>{document.removeEventListener('mousemove',move);document.removeEventListener('mouseup',up);arSaveColumnWidths();renderArResultTable()};document.addEventListener('mousemove',move);document.addEventListener('mouseup',up)}
-function arLoadBoxOpen(){if(Object.keys(arState.boxOpen||{}).length)return;try{arState.boxOpen=JSON.parse(localStorage.getItem(AR_BOX_OPEN_KEY)||'{}')||{}}catch(e){arState.boxOpen={}}}
-function arBoxIsOpen(key){arLoadBoxOpen();return arState.boxOpen[key]!==false}
-window.arRememberBoxOpen=function(key,open){arLoadBoxOpen();arState.boxOpen[key]=!!open;try{localStorage.setItem(AR_BOX_OPEN_KEY,JSON.stringify(arState.boxOpen))}catch(e){}}
+/* 기본 접힘: 미수 결과 박스는 앱을 새로 열 때마다 모두 접힘으로 시작하고, 같은 화면 안에서 펼친 상태만 기억한다. */
+function arLoadBoxOpen(){if(!arState.boxOpen||typeof arState.boxOpen!=='object')arState.boxOpen={}}
+function arBoxIsOpen(key){arLoadBoxOpen();return arState.boxOpen[key]===true}
+window.arRememberBoxOpen=function(key,open){arLoadBoxOpen();arState.boxOpen[key]=!!open}
 window.arDragColumnStart=function(ev,key){try{ev.dataTransfer.effectAllowed='move';ev.dataTransfer.setData('text/plain',key)}catch(e){}}
 window.arDropColumn=function(ev,targetKey){
   ev.preventDefault();let source='';try{source=ev.dataTransfer.getData('text/plain')}catch(e){}if(!source||source===targetKey)return;
