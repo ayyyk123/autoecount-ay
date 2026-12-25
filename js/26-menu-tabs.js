@@ -67,6 +67,7 @@ function applyWorkTab(tab,save=true){
   if(inventoryArea)inventoryArea.classList.toggle('workTabHidden',tab!=='inventory');
   if(tab==='inventory'&&typeof invOnTabOpen==='function')invOnTabOpen();
   applySalesTabVisibility();
+  if(tab==='tax'&&typeof scheduleTaxNoteAutoResize==='function')scheduleTaxNoteAutoResize();
   if(tab==='activity')renderActivityHistory();
   if(tab==='rules'){
     try{renderRulesDashboard()}
@@ -253,6 +254,7 @@ function setMenuCollapsed(panel,collapsed,save=true){
   panel.classList.toggle('isCollapsed',collapsed);
   const caret=panel.querySelector(':scope > .menuHeader .menuCaret');
   if(caret)caret.textContent=collapsed?'▸':'▾';
+  if(!collapsed&&typeof scheduleTaxNoteAutoResize==='function')scheduleTaxNoteAutoResize();
   if(save)scheduleMenuPrefsSave();
 }
 
@@ -649,6 +651,7 @@ function setInnerBoxCollapsed(box,collapsed,save=true){
   box.classList.toggle('innerBoxCollapsed',collapsed);
   const caret=box.querySelector('.innerBoxToggleCaret');
   if(caret)caret.textContent=collapsed?'▸':'▾';
+  if(!collapsed&&typeof scheduleTaxNoteAutoResize==='function')scheduleTaxNoteAutoResize();
   if(save)scheduleMenuPrefsSave();
 }
 function applyInnerBoxPrefs(pref){
@@ -682,7 +685,7 @@ function setupInnerBoxCollapse(){
     if(!title||!host)return;
 
     box.dataset.innerBoxReady='1';
-    box.dataset.innerBoxId=innerBoxStableId(box,index);
+    if(!box.dataset.innerBoxId)box.dataset.innerBoxId=innerBoxStableId(box,index);
     box.classList.add('innerCollapsible');
 
     const caret=document.createElement('span');
@@ -698,6 +701,7 @@ function setupInnerBoxCollapse(){
   });
 
   applyInnerBoxPrefs(getLocalMenuPrefs()||{});
+  if(typeof scheduleTaxNoteAutoResize==='function')scheduleTaxNoteAutoResize();
 }
 
 function setupMenuSystem(){
@@ -715,6 +719,7 @@ function setupMenuSystem(){
   const cashCloseSource=$('cashCloseSection');
   const amountCompareSource=$('amountCompareSection');
   const taxInvoiceCheckSource=$('taxInvoiceCheckSection');
+  const purchaseSlipCheckSource=$('purchaseSlipCheckSection');
   const shinsangCompareSource=$('shinsangCompareSection');
 
   const resultsSource=document.createElement('div');
@@ -769,6 +774,7 @@ function setupMenuSystem(){
     ['generalLedger','일반- 거래처 현금영수증 원장',generalLedgerSource],
     ['cashClose','매장 현금 월마감 · 사입비 정산',cashCloseSource],
     ['amountCompare','거래처 금액 비교',amountCompareSource],
+    ['purchaseSlip','사입비 엑셀 · 판매금액 대조',purchaseSlipCheckSource],
     ['taxInvoiceCheck','세금계산서 발행 전 점검',taxInvoiceCheckSource],
     ['shinsangCompare','신상마켓 입금 · 매출 비교',shinsangCompareSource],
     ['vatAuto','VAT 자동적용 장끼',vatAutoSource],

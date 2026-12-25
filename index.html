@@ -743,8 +743,8 @@
       </div>
       <div class="taxCheckStack">
         <div class="moduleBox taxListBox">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-            <h4 style="margin:0">사업자등록증 요청 · 휴업 · 폐업 통합관리</h4>
+          <div class="moduleToolbar" style="margin-top:0">
+            <h4 style="margin:0;flex:1">사업자등록증 요청 · 휴업 · 폐업 통합관리</h4>
             <button id="downloadTaxCombinedBtn" class="btn light" type="button">통합관리 엑셀 저장</button>
           </div>
 
@@ -794,25 +794,24 @@
           <div id="taxCustomerCombinedCount" class="taxCombinedCount"></div>
           <div id="taxCustomerCombinedList" class="taxCombinedList taxResizableList"></div>
           <div class="taxResizeHandle" data-tax-resize="taxCustomerCombinedList" title="잡아끌어 목록 높이 조절"></div>
-
-          <div class="bizExcludeManage">
-            <h5>요청제외 목록 관리</h5>
-            <div class="bizExcludeControls">
-              <input id="bizRegExcludeInput" list="customerChoices" placeholder="거래처코드 또는 거래처명 입력">
-              <select id="bizRegExcludeMode">
-                <option value="permanent">항상 제외</option>
-                <option value="conditional">판매내역 있으면 다시 확인</option>
-              </select>
-              <button id="addBizRegExcludeBtn" class="btn light" type="button">요청제외 추가</button>
-            </div>
-            <div class="taxBookSmallNote">여기서 직접 추가한 제외목록은 Firebase에 저장됩니다. 조건부 제외는 판매변환 시 해당 거래처가 나오면 제외 해제 여부를 다시 확인합니다.</div>
-            <div class="taxListSearch" style="margin-top:8px">
-              <input id="bizRegExcludeSearch" type="text" placeholder="거래처명 · 코드 · 제외방식 검색">
-              <span id="bizRegExcludeSearchCount" class="taxListSearchCount"></span>
-            </div>
-            <div id="bizRegExcludeList" class="bizExcludeList"></div>
-            <div class="taxResizeHandle" data-tax-resize="bizRegExcludeList" title="잡아끌어 요청제외 목록 높이 조절"></div>
+        </div>
+        <div class="moduleBox taxExcludeBox">
+          <h4>요청제외 목록 관리</h4>
+          <div class="bizExcludeControls">
+            <input id="bizRegExcludeInput" list="customerChoices" placeholder="거래처코드 또는 거래처명 입력">
+            <select id="bizRegExcludeMode">
+              <option value="permanent">항상 제외</option>
+              <option value="conditional">판매내역 있으면 다시 확인</option>
+            </select>
+            <button id="addBizRegExcludeBtn" class="btn light" type="button">요청제외 추가</button>
           </div>
+          <div class="taxBookSmallNote">여기서 직접 추가한 제외목록은 Firebase에 저장됩니다. 조건부 제외는 판매변환 시 해당 거래처가 나오면 제외 해제 여부를 다시 확인합니다.</div>
+          <div class="taxListSearch" style="margin-top:8px">
+            <input id="bizRegExcludeSearch" type="text" placeholder="거래처명 · 코드 · 제외방식 검색">
+            <span id="bizRegExcludeSearchCount" class="taxListSearchCount"></span>
+          </div>
+          <div id="bizRegExcludeList" class="bizExcludeList"></div>
+          <div class="taxResizeHandle" data-tax-resize="bizRegExcludeList" title="잡아끌어 요청제외 목록 높이 조절"></div>
         </div>
       </div>
       <div class="moduleBox" style="margin-top:12px">
@@ -843,56 +842,61 @@
           <h4 style="margin:0;flex:1">월별 세금계산서 정리</h4>
           <span id="taxBookMonthLabel" class="small">점검월과 연동</span>
         </div>
-        <div class="moduleToolbar">
-          <label>매입자료 가져오기
-            <select id="taxPurchaseSourceMonth"></select>
-          </label>
-          <button id="viewTaxPurchaseMonthBtn" class="btn light" type="button">선택월 데이터 보기</button>
-          <button id="loadTaxPurchasesFromMonthBtn" class="btn" type="button">선택월 고정매입 가져오기</button>
-          <span id="taxPurchaseImportStatus" class="small"></span>
-          <button id="addTaxPurchaseBtn" class="btn light" type="button">매입받을 항목 추가</button>
-        </div>
-        <div class="taxBookSmallNote">`선택월 데이터 보기`는 저장된 그 달 자료를 조회/수정만 하고 현재 월로 복사하지 않습니다. `선택월 고정매입 가져오기`는 선택월의 고정목록을 현재 점검월로 복사할 때만 사용합니다. 여러 달 금액을 한 장의 수기계산서로 받는 경우 `월별합산`에 각 월 금액을 입력하면 <b>각 월 매입합계에는 그 달 금액만</b> 반영되고, 계산서 수취는 지정한 수취월에서 <b>한 번만</b> 처리합니다.</div>
-        <div class="taxBookPanel">
-          <div id="taxPurchaseSummary" class="taxBookSummary"></div>
-          <div class="taxPurchaseFilters">
-            <input id="taxPurchaseSearch" type="text" placeholder="매입처/항목 · 메모 검색">
-            <button type="button" class="taxPurchaseFilterChip" data-tax-purchase-filter="all">전체</button>
-            <button type="button" class="taxPurchaseFilterChip" data-tax-purchase-filter="unreceived">미수취</button>
-            <button type="button" class="taxPurchaseFilterChip" data-tax-purchase-filter="received">수취완료</button>
-            <button type="button" class="taxPurchaseFilterChip" data-tax-purchase-filter="unchecked">금액확인 전</button>
-            <button type="button" class="taxPurchaseFilterChip" data-tax-purchase-filter="mismatch">불일치</button>
-            <button id="downloadTaxPurchaseListBtn" type="button" class="taxPurchaseFilterChip">현재목록 엑셀</button>
-            <span id="taxPurchaseFilterCount" class="taxPurchaseFilterCount"></span>
+        <div class="moduleBox taxBookMenuBox" id="taxPurchaseMenuBox">
+          <h4>매입세금계산서</h4>
+          <div class="moduleToolbar">
+            <label>매입자료 가져오기
+              <select id="taxPurchaseSourceMonth"></select>
+            </label>
+            <button id="viewTaxPurchaseMonthBtn" class="btn light" type="button">선택월 데이터 보기</button>
+            <button id="loadTaxPurchasesFromMonthBtn" class="btn" type="button">선택월 고정매입 가져오기</button>
+            <span id="taxPurchaseImportStatus" class="small"></span>
+            <button id="addTaxPurchaseBtn" class="btn light" type="button">매입받을 항목 추가</button>
           </div>
-          <div id="taxPurchaseList" class="taxPurchaseList taxBookResizable"></div>
-          <div class="taxResizeHandle" data-tax-resize="taxPurchaseList" title="잡아끌어 매입세금계산서 목록 높이 조절"></div>
-        </div>
-        <div class="taxSalesBelow">
-          <div id="taxSalesEntryBox" class="taxSalesEntry taxBookResizable">
-            <h4>월별 매출 입력</h4>
-            <div class="taxSalesInputRow"><span>세금계산서 매출</span><input id="taxSalesInvoiceAmount" type="text" inputmode="numeric" placeholder="0"></div>
-            <div class="taxSalesInputRow"><span>현금영수증 매출</span><input id="taxSalesCashAmount" type="text" inputmode="numeric" placeholder="0"></div>
-            <div id="taxSelectedMonthSummary" class="taxSalesCards"></div>
-
-            <div class="taxPrevSalesEditor">
-              <div class="taxPrevSalesHead">
-                <b id="taxPrevSalesTitle">전월 매출 최종수정</b>
-                <span id="taxPrevSalesStatus" class="small"></span>
-              </div>
-              <div class="taxSalesInputRow"><span>전월 세금계산서 매출</span><input id="taxPrevSalesInvoiceAmount" type="text" inputmode="numeric" placeholder="0"></div>
-              <div class="taxSalesInputRow"><span>전월 현금영수증 매출</span><input id="taxPrevSalesCashAmount" type="text" inputmode="numeric" placeholder="0"></div>
-              <div id="taxPrevPurchaseFinalRow" class="taxSalesInputRow hidden"><span>7월 매입 최종금액</span><input id="taxPrevPurchaseFinalAmount" type="text" inputmode="numeric" placeholder="0"></div>
-              <div id="taxPrevSalesSummary" class="taxSalesCards"></div>
+          <div class="taxBookSmallNote">`선택월 데이터 보기`는 저장된 그 달 자료를 조회/수정만 하고 현재 월로 복사하지 않습니다. `선택월 고정매입 가져오기`는 선택월의 고정목록을 현재 점검월로 복사할 때만 사용합니다. 여러 달 금액을 한 장의 수기계산서로 받는 경우 `월별합산`에 각 월 금액을 입력하면 <b>각 월 매입합계에는 그 달 금액만</b> 반영되고, 계산서 수취는 지정한 수취월에서 <b>한 번만</b> 처리합니다.</div>
+          <div class="taxBookPanel">
+            <div id="taxPurchaseSummary" class="taxBookSummary"></div>
+            <div class="taxPurchaseFilters">
+              <input id="taxPurchaseSearch" type="text" placeholder="매입처/항목 · 메모 검색">
+              <button type="button" class="taxPurchaseFilterChip" data-tax-purchase-filter="all">전체</button>
+              <button type="button" class="taxPurchaseFilterChip" data-tax-purchase-filter="unreceived">미수취</button>
+              <button type="button" class="taxPurchaseFilterChip" data-tax-purchase-filter="received">수취완료</button>
+              <button type="button" class="taxPurchaseFilterChip" data-tax-purchase-filter="unchecked">금액확인 전</button>
+              <button type="button" class="taxPurchaseFilterChip" data-tax-purchase-filter="mismatch">불일치</button>
+              <button id="downloadTaxPurchaseListBtn" type="button" class="taxPurchaseFilterChip">현재목록 엑셀</button>
+              <span id="taxPurchaseFilterCount" class="taxPurchaseFilterCount"></span>
             </div>
+            <div id="taxPurchaseList" class="taxPurchaseList taxBookResizable"></div>
+            <div class="taxResizeHandle" data-tax-resize="taxPurchaseList" title="잡아끌어 매입세금계산서 목록 높이 조절"></div>
           </div>
-          <div class="taxResizeHandle" data-tax-resize="taxSalesEntryBox" title="잡아끌어 월별 매출 입력 박스 높이 조절"></div>
+        </div>
+        <div class="moduleBox taxBookMenuBox" id="taxSalesMenuBox">
+          <h4>월별 매출 입력</h4>
+          <div class="taxSalesBelow">
+            <div id="taxSalesEntryBox" class="taxSalesEntry taxBookResizable">
+              <div class="taxSalesInputRow"><span>세금계산서 매출</span><input id="taxSalesInvoiceAmount" type="text" inputmode="numeric" placeholder="0"></div>
+              <div class="taxSalesInputRow"><span>현금영수증 매출</span><input id="taxSalesCashAmount" type="text" inputmode="numeric" placeholder="0"></div>
+              <div id="taxSelectedMonthSummary" class="taxSalesCards"></div>
 
-          <div id="taxYearSummary" class="taxYearSummary taxBookResizable"></div>
-          <div class="taxResizeHandle" data-tax-resize="taxYearSummary" title="잡아끌어 연간 월별요약 높이 조절"></div>
+              <div class="taxPrevSalesEditor">
+                <div class="taxPrevSalesHead">
+                  <b id="taxPrevSalesTitle">전월 매출 최종수정</b>
+                  <span id="taxPrevSalesStatus" class="small"></span>
+                </div>
+                <div class="taxSalesInputRow"><span>전월 세금계산서 매출</span><input id="taxPrevSalesInvoiceAmount" type="text" inputmode="numeric" placeholder="0"></div>
+                <div class="taxSalesInputRow"><span>전월 현금영수증 매출</span><input id="taxPrevSalesCashAmount" type="text" inputmode="numeric" placeholder="0"></div>
+                <div id="taxPrevPurchaseFinalRow" class="taxSalesInputRow hidden"><span>7월 매입 최종금액</span><input id="taxPrevPurchaseFinalAmount" type="text" inputmode="numeric" placeholder="0"></div>
+                <div id="taxPrevSalesSummary" class="taxSalesCards"></div>
+              </div>
+            </div>
+            <div class="taxResizeHandle" data-tax-resize="taxSalesEntryBox" title="잡아끌어 월별 매출 입력 박스 높이 조절"></div>
 
-          <div id="taxRatioSummary" class="taxRatioSummary taxBookResizable"></div>
-          <div class="taxResizeHandle" data-tax-resize="taxRatioSummary" title="잡아끌어 91~88% 비교표 높이 조절"></div>
+            <div id="taxYearSummary" class="taxYearSummary taxBookResizable"></div>
+            <div class="taxResizeHandle" data-tax-resize="taxYearSummary" title="잡아끌어 연간 월별요약 높이 조절"></div>
+
+            <div id="taxRatioSummary" class="taxRatioSummary taxBookResizable"></div>
+            <div class="taxResizeHandle" data-tax-resize="taxRatioSummary" title="잡아끌어 91~88% 비교표 높이 조절"></div>
+          </div>
         </div>
       </div>
     </div>

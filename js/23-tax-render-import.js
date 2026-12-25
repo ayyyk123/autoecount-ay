@@ -582,6 +582,26 @@ window.toggleClosedBizRegNormal=async function(i,checked){
   if(checked){r.received=false;r.excluded=false;r.deferUntilMonth='';await clearTaxRowDynamicExclusion(r)}
   await saveTaxMonth();renderTaxCheck();renderBizRegExclusionList();
 }
+let taxNoteAutoResizeFrame=0;
+function autoResizeTaxNoteTextarea(el){
+  if(!el||!el.matches||!el.matches('textarea'))return;
+  const cs=getComputedStyle(el);
+  const border=(parseFloat(cs.borderTopWidth)||0)+(parseFloat(cs.borderBottomWidth)||0);
+  const minHeight=parseFloat(cs.minHeight)||0;
+  el.style.height='auto';
+  el.style.height=Math.max(minHeight,el.scrollHeight+border)+'px';
+}
+function autoResizeTaxNoteTextareas(scope=document){
+  (scope||document).querySelectorAll('#taxMonthlyChecklist textarea, #taxGlobalChecklist textarea').forEach(autoResizeTaxNoteTextarea);
+}
+function scheduleTaxNoteAutoResize(){
+  if(taxNoteAutoResizeFrame)return;
+  taxNoteAutoResizeFrame=requestAnimationFrame(()=>{
+    taxNoteAutoResizeFrame=0;
+    autoResizeTaxNoteTextareas();
+  });
+}
+
 function renderTaxCheck(){
   const list=$('taxCustomerCombinedList'),
         countBox=$('taxCustomerCombinedCount'),
@@ -679,7 +699,13 @@ function renderTaxCheck(){
     : '<div class="small" style="padding:10px">조건에 맞는 거래처가 없습니다.</div>';
 
   const monthNo=Number(String(taxCheckState.month||'').slice(5))||'';
-  if($('taxMonthlyNoteTitle'))$('taxMonthlyNoteTitle').textContent=`월별 유의사항${monthNo?' · '+monthNo+'월':''}`;
+  const monthlyTitle=$('taxMonthlyNoteTitle');
+  if(monthlyTitle){
+    const titleText=`월별 유의사항${monthNo?' · '+monthNo+'월':''}`;
+    const textNode=[...monthlyTitle.childNodes].find(n=>n.nodeType===Node.TEXT_NODE);
+    if(textNode)textNode.textContent=titleText;
+    else monthlyTitle.insertBefore(document.createTextNode(titleText),monthlyTitle.firstChild);
+  }
 
   const monthly=taxCheckState.notes||[];
   mn.innerHTML=monthly.length?monthly.map((x,i)=>{
@@ -688,7 +714,7 @@ function renderTaxCheck(){
     return `<div class="taxNoteRow ${x.done?'done':''}">
       <input type="checkbox" ${x.done?'checked':''} onchange="toggleMonthlyTaxNote(${i},this.checked)">
       <div class="taxNoteTextWrap">
-        <textarea onchange="editMonthlyTaxNote(${i},this.value)">${esc(x.text||'')}</textarea>
+        <textarea rows="1" onchange="editMonthlyTaxNote(${i},this.value)">${esc(x.text||'')}</textarea>
         ${carried?`<span class="taxNoteCarry">${esc(taxNoteMonthLabel(origin))}에서 이월</span>`:''}
       </div>
       <select onchange="changeTaxNoteScope('monthly',${i},this.value)">
@@ -703,7 +729,7 @@ function renderTaxCheck(){
     <div class="taxNoteRow ${x.done?'done':''}">
       <input type="checkbox" ${x.done?'checked':''} onchange="toggleGlobalTaxNote(${i},this.checked)">
       <div class="taxNoteTextWrap">
-        <textarea onchange="editGlobalTaxNote(${i},this.value)">${esc(x.text||'')}</textarea>
+        <textarea rows="1" onchange="editGlobalTaxNote(${i},this.value)">${esc(x.text||'')}</textarea>
       </div>
       <select onchange="changeTaxNoteScope('global',${i},this.value)">
         <option value="global" selected>상시</option>
@@ -711,6 +737,7 @@ function renderTaxCheck(){
       </select>
       <button class="taxNoteDeleteBtn" onclick="deleteGlobalTaxNote(${i})">삭제</button>
     </div>`).join(''):'<div class="small">등록된 상시 유의사항 없음</div>';
+  autoResizeTaxNoteTextareas();
 }
 
 function findConditionalExclusionsInSales(tickets,customerMaps){
