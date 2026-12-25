@@ -119,6 +119,17 @@ function getLocalMenuPrefs(){
     return v&&typeof v==='object'?v:null;
   }catch(e){return null}
 }
+function sanitizeCollapsedPrefs(pref){
+  /* 기본 접힘: 앱을 새로 열 때는 저장돼 있던 열림/접힘 기록과 상관없이 모든 접기 영역을 접힘으로 시작한다.
+     메뉴 순서(order/reviewOrder)만 유지한다. 값이 없는 항목은 applyMenuPrefs·applyInnerBoxPrefs에서 접힘(true)으로 처리된다. */
+  if(!pref||typeof pref!=='object')return pref;
+  return {...pref,collapsed:{},reviewCollapsed:{},innerCollapsed:{}};
+}
+function resetMenuCollapsePrefsOnStart(){
+  const pref=getLocalMenuPrefs();
+  if(!pref)return;
+  try{localStorage.setItem(MENU_PREF_KEY,JSON.stringify(sanitizeCollapsedPrefs(pref)));}catch(e){}
+}
 
 function collectMenuPrefs(){
   if(!menuBoard)return {order:[...MENU_DEFAULT_ORDER],collapsed:{},reviewOrder:[...REVIEW_DEFAULT_ORDER],reviewCollapsed:{},innerCollapsed:{}};
@@ -219,7 +230,9 @@ async function writeMenuPrefsRemote(pref){
   }
 }
 
+let menuPrefsTouchedSinceLoad=false;
 function scheduleMenuPrefsSave(){
+  menuPrefsTouchedSinceLoad=true;
   const pref=collectMenuPrefs();
   try{localStorage.setItem(MENU_PREF_KEY,JSON.stringify(pref));}catch(e){}
   clearTimeout(menuSaveTimer);
@@ -232,13 +245,19 @@ async function loadRemoteMenuPrefs(){
     const snap=await userCol('settings').doc('ui').get();
     if(snap.exists){
       const d=snap.data()||{};
-      const pref={
+      const basePref={
         order:Array.isArray(d.menuOrder)?d.menuOrder:MENU_DEFAULT_ORDER,
         collapsed:d.menuCollapsed&&typeof d.menuCollapsed==='object'?d.menuCollapsed:{},
         reviewOrder:Array.isArray(d.reviewOrder)?d.reviewOrder:REVIEW_DEFAULT_ORDER,
         reviewCollapsed:d.reviewCollapsed&&typeof d.reviewCollapsed==='object'?d.reviewCollapsed:{},
         innerCollapsed:d.innerCollapsed&&typeof d.innerCollapsed==='object'?d.innerCollapsed:{}
       };
+      /* 기본 접힘: 이번에 앱을 연 뒤 사용자가 직접 펼친 기록이 있으면 그 상태를 유지하고,
+         없으면 원격에 저장된 옛 열림 기록을 무시하고 모두 접힘으로 시작한다. */
+      const localNow=getLocalMenuPrefs();
+      const pref=(menuPrefsTouchedSinceLoad&&localNow)
+        ? {...basePref,collapsed:localNow.collapsed||{},reviewCollapsed:localNow.reviewCollapsed||{},innerCollapsed:localNow.innerCollapsed||{}}
+        : sanitizeCollapsedPrefs(basePref);
       applyMenuPrefs(pref);
       try{localStorage.setItem(MENU_PREF_KEY,JSON.stringify(pref));}catch(e){}
     }else{

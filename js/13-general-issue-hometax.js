@@ -370,19 +370,18 @@ function renderGeneralLedger(){
     m.days.push(d);m.total+=xs.length;m.pending+=xs.filter(x=>x.status==='pending').length;
   }
   const issueMonthKeys=[...issueMonths.keys()]; // issueDays가 최신순이므로 월도 최신순
-  const defaultIssueMonth=issueMonthKeys[0]||'';
-  const defaultIssueDay=issueDays[0]||'';
+  // 기본 접힘: 처음 열 때는 모든 월·날짜가 접혀 있고, 펼침 상태는 같은 화면 안에서만 기억한다.
   const renderIssueDay=d=>{
     const xs=issueGroups.get(d)||[];
     xs.sort((a,b)=>{const ae=generalActionEntries(a)[0]||{},be=generalActionEntries(b)[0]||{};return Number(ae.no??a.saleNo??0)-Number(be.no??b.saleNo??0)||Number(a.createdAtMs||0)-Number(b.createdAtMs||0)});
     const label=/^\d{8}$/.test(d)?activityDateLabel(d):d;
-    const keepOpen=generalIssueOpenDaysState instanceof Set?generalIssueOpenDaysState.has(d):d===defaultIssueDay;
+    const keepOpen=generalIssueOpenDaysState instanceof Set?generalIssueOpenDaysState.has(d):false;
     return `<details class="generalIssueDay" data-issue-day="${esc(d)}" ${keepOpen?'open':''}><summary><span>${esc(label)}</span><span class="generalIssueDayCount">${xs.length.toLocaleString()}건</span></summary><table><thead><tr><th>상태</th><th>판매일</th><th>거래처</th><th>장끼 No.</th><th>발급금액</th><th>발급방식</th><th>적요</th></tr></thead><tbody>${xs.map(generalIssueRowHtml).join('')}</tbody></table></details>`;
   };
   const issueGroupsHtml=issueMonthKeys.length?issueMonthKeys.map(month=>{
     const info=issueMonths.get(month);
     const label=/^\d{6}$/.test(month)?`${month.slice(0,4)}년 ${Number(month.slice(4,6))}월`:month;
-    const keepOpen=generalIssueOpenMonthsState instanceof Set?generalIssueOpenMonthsState.has(month):month===defaultIssueMonth;
+    const keepOpen=generalIssueOpenMonthsState instanceof Set?generalIssueOpenMonthsState.has(month):false;
     return `<details class="generalIssueMonth" data-issue-month="${esc(month)}" ${keepOpen?'open':''}><summary><span>${esc(label)}</span><span class="generalIssueMonthCount">${info.total.toLocaleString()}건${info.pending?` · 발급 대기 ${info.pending.toLocaleString()}건`:''}</span></summary><div class="generalIssueMonthDays">${info.days.map(renderIssueDay).join('')}</div></details>`;
   }).join(''):'<div class="generalIssueEmpty">현재 발급대상 없음</div>';
 
@@ -416,7 +415,7 @@ function renderGeneralLedger(){
   const legacyRows=legacyActs.length?`<details style="margin-top:8px"><summary class="small">등록된 과거 승인건 ${legacyActs.length}건 보기</summary><div style="padding-top:6px">${legacyActs.map(a=>`<div class="small">${esc(a.cust||'')} · ${esc(a.issueDate?formatDisplayDate(a.issueDate):'-')} · 승인 ${esc(a.approvalNo||'')} · 남은 취소가능 ${remainingForApproval(a).toLocaleString()}원</div>`).join('')}</div></details>`:'';
 
   box.innerHTML=`<div class="generalActionPanels">
-    <div class="generalActionPanel"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h4 style="margin:0">현금영수증 발급 목록</h4><div class="generalIssueGroupActions"><button type="button" class="btn light" onclick="setAllGeneralIssueDays(true)">전체 펼치기</button><button type="button" class="btn light" onclick="setAllGeneralIssueDays(false)">전체 접기</button><button type="button" class="btn light" onclick="downloadGeneralIssueListExcel()">전체 정산목록 엑셀</button></div></div><div class="panelHint">발급 목록을 월별·판매일별로 접고 펼칠 수 있습니다. 최근 월과 최근 판매일이 위에 오며, 같은 날짜는 장끼 No. 작은 순서입니다. 발급 엑셀도 같은 순서로 저장됩니다. 처음에는 가장 최근 월·날짜가 펼쳐집니다. 홈택스 발급 후에는 ‘오늘 발급요청 완료’를 눌러 결과확인 대기로 바꾸고, 익일 발급결과 엑셀로 최종 발급완료·적요를 확정합니다. <b>‘매출 추가입력 · 발급완료 등록’으로 직접 넣은 수기등록 건은 발급완료 행의 ‘수기등록 삭제’로 프로그램 기록만 삭제할 수 있습니다.</b> 판매·반품 상계건과 취소건은 여기 섞이지 않습니다.</div>${issueGroupsHtml}</div>
+    <div class="generalActionPanel"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap"><h4 style="margin:0">현금영수증 발급 목록</h4><div class="generalIssueGroupActions"><button type="button" class="btn light" onclick="setAllGeneralIssueDays(true)">전체 펼치기</button><button type="button" class="btn light" onclick="setAllGeneralIssueDays(false)">전체 접기</button><button type="button" class="btn light" onclick="downloadGeneralIssueListExcel()">전체 정산목록 엑셀</button></div></div><div class="panelHint">발급 목록을 월별·판매일별로 접고 펼칠 수 있습니다. 최근 월과 최근 판매일이 위에 오며, 같은 날짜는 장끼 No. 작은 순서입니다. 발급 엑셀도 같은 순서로 저장됩니다. 처음에는 모두 접혀 있고, 월·날짜 제목을 누르면 펼쳐집니다. 홈택스 발급 후에는 ‘오늘 발급요청 완료’를 눌러 결과확인 대기로 바꾸고, 익일 발급결과 엑셀로 최종 발급완료·적요를 확정합니다. <b>‘매출 추가입력 · 발급완료 등록’으로 직접 넣은 수기등록 건은 발급완료 행의 ‘수기등록 삭제’로 프로그램 기록만 삭제할 수 있습니다.</b> 판매·반품 상계건과 취소건은 여기 섞이지 않습니다.</div>${issueGroupsHtml}</div>
     <div class="generalActionPanel offsetPanel moduleBox" data-inner-box-id="generalLedger:generalOffsetPanel"><h4>상계처리 목록</h4><div class="panelHint">이번 발행대상 기간 안에서 날짜가 달라도 같은 거래처의 판매·반품을 서로 상계한 내역과 이월잔액 상계를 보여줍니다. 이 목록은 현금영수증 발급·취소 대상이 아닙니다.</div><table><thead><tr><th>구분</th><th>날짜</th><th>거래처</th><th>연결 장끼</th><th>순금액</th><th>상계결과</th></tr></thead><tbody>${offsetRows}</tbody></table></div>
     <div class="generalActionPanel cancelPanel moduleBox" data-inner-box-id="generalLedger:generalCancelPanel"><h4>반품 현금영수증 취소 확인</h4><div class="panelHint">이월잔액으로 상계되지 않은 마이너스 판매만 표시합니다. 프로그램이 기억한 과거 발행건이 있으면 취소할 발행일·승인번호·금액을 안내합니다. <b>과거 발행건이 없어도, 과거 발행건이 일부/전부 연결되어 있어도 ‘전체 반품잔액 이월’을 선택하면 기존 승인건은 취소하지 않고 반품금액 전액을 다음 판매와 자동 상계할 수 있습니다.</b> 홈택스에서 실제 취소할 경우에는 기존처럼 ‘오늘 취소요청 완료’를 사용하세요.</div><table><thead><tr><th>상태</th><th>반품일</th><th>거래처</th><th>장끼 No.</th><th>반품금액</th><th>취소할 과거 발행건</th><th>처리</th></tr></thead><tbody>${cancelRows}</tbody></table>${legacyRows}</div>
   </div>`;
