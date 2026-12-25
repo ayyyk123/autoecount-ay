@@ -584,7 +584,7 @@ let activeSalesSubTab='daily';
 let taxMonthLoadSeq=0;
 const MENU_PREF_KEY='autoecount-ay-menu-prefs-v1';
 const MENU_DEFAULT_ORDER=[
-  'jobs','reviewGroup','receipt','generalLedger','vatAuto','results','taxInvoiceCheck','shinsangCompare','amountCompare','cashClose'
+  'jobs','reviewGroup','receipt','generalLedger','vatAuto','results','purchaseSlip','taxInvoiceCheck','shinsangCompare','amountCompare','cashClose'
 ];
 const REVIEW_DEFAULT_ORDER=['vatPending','issues'];
 let menuBoard=null;

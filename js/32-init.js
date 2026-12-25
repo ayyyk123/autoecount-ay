@@ -23,3 +23,9 @@ setupCompareFileSelectionStatus();
 renderMonthlySalesCompareHistory();
 renderJobList();
 renderAllDraftFiles(); restoreDraftFiles().finally(()=>{initFirebase(); if(typeof invBindAuthObserver==='function')invBindAuthObserver();});
+document.addEventListener('input',e=>{
+  const t=e.target;
+  if(t&&t.matches&&t.matches('#taxMonthlyChecklist textarea, #taxGlobalChecklist textarea')&&typeof autoResizeTaxNoteTextarea==='function')autoResizeTaxNoteTextarea(t);
+});
+window.addEventListener('resize',()=>{if(typeof scheduleTaxNoteAutoResize==='function')scheduleTaxNoteAutoResize();});
+if(typeof scheduleTaxNoteAutoResize==='function')scheduleTaxNoteAutoResize();
