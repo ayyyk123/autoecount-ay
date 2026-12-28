@@ -82,9 +82,13 @@ function customerAppliedPeriod(raw,ref){
   const refParts=customerAppliedRefParts(ref);
   const till=/까지|폐업|휴업/.test(text),only=/만/.test(text)&&!/만원/.test(text),closed=/폐업|휴업/.test(text);
   if(parts.length===2){
-    const start=parts[0]?customerAppliedSegmentDate(parts[0]):null;
-    const end=parts[1]?customerAppliedSegmentDate(parts[1]):null;
-    if((parts[0]&&!start)||(parts[1]&&!end)||(!start&&!end))return unknown;
+    let startPart=parts[0],endPart=parts[1];
+    // v5.02: '26.06~다시', '25년12월~다시'처럼 '~' 뒤에 '다시(재개)' 표기만 붙은 경우
+    // 끝나는 날짜가 정해지지 않은 기간(그 시작일부터 계속)으로 읽는다.
+    if(endPart&&/^(?:다시|재개|복귀|계속|재사용|재적용|복원)$/.test(endPart)&&startPart&&customerAppliedSegmentDate(startPart))endPart='';
+    const start=startPart?customerAppliedSegmentDate(startPart):null;
+    const end=endPart?customerAppliedSegmentDate(endPart):null;
+    if((startPart&&!start)||(endPart&&!end)||(!start&&!end))return unknown;
     let sY=start?start.y:null,eY=end?end.y:null;
     if(start&&end){
       if(sY==null&&eY==null){eY=refParts.y+(start.m>end.m?1:0);sY=start.m>end.m?refParts.y:eY;}
@@ -195,13 +199,28 @@ function resolveCustomerAtDate(maps,name,date){
     const code=norm(alias.manualCode);
     const selectedRows=candidates.rows.filter(c=>norm(c.code)===code);
     const chosen=customerChooseByAppliedDate(selectedRows,asOf);
+    // v5.02: 규칙관리·매출변환에서 사용자가 직접 저장한 날(manualCodeFrom)부터는
+    // 거래처리스트 적용일이 비었거나 해석 불가·만료·미래여도, 기존 종료일·history와
+    // 겹쳐도 사용자가 방금 고른 코드를 우선한다. 저장일 이전 날짜는 아래 기존
+    // 적용일·history 판정을 그대로 써서 과거 매출 변환의 옛 코드를 지킨다.
+    const manualFrom=norm(alias.manualCodeFrom||'');
+    if(manualFrom&&asOf>=manualFrom){
+      const row=selectedRows[0]||null;
+      if(row||alias.allowMissingCode===true){
+        return {ok:true,value:code,via:row?'explicitUserMatch':'explicitManualCode',customer:row,period:row?customerAppliedPeriod(row.applied||'',asOf):null,
+          warning:row&&norm(row.jangkiName)&&norm(row.jangkiName)!==key?'이카운트 장끼명 불일치(사용자 직접 지정)':''};
+      }
+    }
     if(chosen.ok){
       const oldBoundedPeriod=choice.ok&&norm(choice.value)!==code&&
         choice.period?.known&&!!choice.period?.end&&
         (!chosen.period?.known || !chosen.period?.start || chosen.period.start>asOf);
       if(!oldBoundedPeriod){
         // 변경 전 거래에 해당하는 기존 역사 코드도 보존한다.
-        if(history?.ok&&history.value!==code)return history;
+        // 단, 거래처리스트의 현재 적용일이 이미 수기 코드와 같은 코드를 고른 경우에는
+        // 기간이 겹치거나 남은 옛 history보다 현재 적용일을 따른다.
+        const autoAgrees=choice.ok&&norm(choice.value)===code;
+        if(!autoAgrees&&history?.ok&&history.value!==code)return history;
         return {...chosen,via:'explicitUserMatch',warning:norm(chosen.customer?.jangkiName)&&norm(chosen.customer.jangkiName)!==key?'이카운트 장끼명 불일치(사용자 직접 지정)':''};
       }
     }

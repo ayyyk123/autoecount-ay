@@ -428,10 +428,14 @@ async function saveCustomerAlias(i,alias){
     // 매출 중 신규 거래처를 사용자가 직접 매칭한 경우 그룹 미설정을 이유로 막지 않는다.
     // 향후 거래처리스트 업데이트/로그인에서 자동 정리 대상이 되지 않도록 표식을 남긴다.
     data.explicitUserMatch=true;
+    const prior=cloud.customerAliases.get(norm(alias));
+    // v5.02: 수기 매칭 저장일부터 이 코드를 우선한다(그 전 날짜는 기존 이력 판정 유지).
+    // 같은 코드를 다시 저장할 때는 처음 수기 저장한 날을 유지한다.
+    data.manualCodeFrom=(prior?.explicitUserMatch===true&&norm(prior.manualCode)===norm(data.manualCode)&&norm(prior.manualCodeFrom||''))||customerAsOf();
     const choice=await validateNewJangkiAlias(alias,data.manualCode);
     if(!choice.save){$('statusBox').innerHTML=`<p class="warn">${esc(choice.message)}</p>`;return;}
     data.sharedCodeApproved=choice.sharedCodeApproved;
-    const prior=cloud.customerAliases.get(norm(alias));if(prior?.history)data.history=[...prior.history];
+    if(prior?.history)data.history=[...prior.history];
     await userCol('customerAliases').doc(safeId(alias)).set(data,{merge:true});
     cloud.customerAliases.set(norm(alias),{...prior,...data,updatedAt:null});renderCustomerRulesAfterSave();
     await processAll(state.parsed?.ticketOverrides||{});
@@ -476,10 +480,12 @@ async function saveCustomerDuplicateAlias(groupIndex){
     };
 
     data.explicitUserMatch=true;
+    const prior=cloud.customerAliases.get(norm(g.alias));
+    data.manualCodeFrom=(prior?.explicitUserMatch===true&&norm(prior.manualCode)===norm(data.manualCode)&&norm(prior.manualCodeFrom||''))||customerAsOf();
     const choice=await validateNewJangkiAlias(g.alias,data.manualCode);
     if(!choice.save){$('statusBox').innerHTML=`<p class="warn">${esc(choice.message)}</p>`;return;}
     data.sharedCodeApproved=choice.sharedCodeApproved;
-    const prior=cloud.customerAliases.get(norm(g.alias));if(prior?.history)data.history=[...prior.history];
+    if(prior?.history)data.history=[...prior.history];
     await userCol('customerAliases').doc(safeId(g.alias)).set(data,{merge:true});
     cloud.customerAliases.set(norm(g.alias),{...prior,...data,updatedAt:null});renderCustomerRulesAfterSave();
 
