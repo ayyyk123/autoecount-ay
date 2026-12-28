@@ -291,12 +291,21 @@ arCellHtml=function(r,key,boxKey){
 /* ===== v4.04 미수관리: 박스별 엑셀 운영양식 ===== */
 // 사용자가 정리한 샘플 엑셀 형식에 맞춰, 박스별 엑셀은 화면의 모든 관리열을 그대로 쏟지 않고
 // 실제 전달/확인에 필요한 핵심 열만 깔끔하게 정리해 저장한다.
-function arCompactExportKeys(boxKey){
+function arCompactExportKeys(boxKey,rows){
+  // v4.87: 기본 운영양식 열은 그대로 두고, 사용자가 수기로 입력한 값이 있는 열은 빠지지 않게 함께 내보낸다.
+  //   - 입금요일: 입금요일 지정 박스 외에도 '요일답장필요' 등 수기값이 있으면 포함
+  //   - SAMPLE / 별표(확인필요·확인완료): 수기 수정·확인값이 있는 박스에서 포함
+  //   - 미수해소(수동 체크) / 상계처리(거래처 설정): 수기 오버라이드가 있는 박스에서 포함
+  const list=Array.isArray(rows)?rows:[];
   const keys=['shipStatus','memo'];
-  if(boxKey==='scheduled')keys.push('paymentDay');
+  if(boxKey==='scheduled'||list.some(r=>String(r?.paymentDay||'').trim()))keys.push('paymentDay');
   keys.push('ecountName','jangkiName','carryover','periodSales','periodReceipts','baseBalance','lastPayment','outstanding');
-  if(boxKey==='warehouseSample'||boxKey==='nampyeonghwaSample')keys.push('sample');
-  if(boxKey==='review')keys.push('review');
+  if(boxKey==='warehouseSample'||boxKey==='nampyeonghwaSample'||list.some(r=>typeof arHasManualField==='function'&&arHasManualField(r,'sample')))keys.push('sample');
+  if(boxKey==='review'||list.some(r=>!!(r?.action||{}).reviewStatus))keys.push('review');
+  if(list.some(r=>typeof (r?.action||{}).manualResolved==='boolean'))keys.push('resolution');
+  if(list.some(r=>typeof arOffsetPartnerCode==='function'&&!!arOffsetPartnerCode(r.code)))keys.push('offset');
+  if(list.some(r=>typeof arSmallCarryEnabled==='function'&&arSmallCarryEnabled(r.code)))keys.push('smallCarry');
+  if(list.some(r=>typeof arUncollectibleAmount==='function'&&arUncollectibleAmount(r.code)>0))keys.push('uncollectible');
   return keys;
 }
 function arCompactExportTitle(def){
@@ -306,7 +315,7 @@ function arCompactExportTitle(def){
   return def?.title||'미수정리';
 }
 function arCompactColWidth(key){
-  return ({shipStatus:9,memo:28,paymentDay:9,ecountName:28,jangkiName:28,carryover:11,periodSales:11,periodReceipts:11,baseBalance:12,lastPayment:13,outstanding:13,sample:22,review:22})[key]||14;
+  return ({shipStatus:9,memo:28,paymentDay:9,ecountName:28,jangkiName:28,carryover:11,periodSales:11,periodReceipts:11,baseBalance:12,lastPayment:13,outstanding:13,sample:22,review:22,resolution:20,offset:26,smallCarry:22,uncollectible:14})[key]||14;
 }
 function arCompactCellValue(r,key){
   const o=arExportRowObject(r);
@@ -318,11 +327,21 @@ function arCompactExportLabel(key){
   return arColumnDef(key)?.label||key;
 }
 function arCompactSheetFromRows(rows,def){
-  const keys=arCompactExportKeys(def?.key||''),headers=keys.map(arCompactExportLabel),title=arCompactExportTitle(def);
+  const keys=arCompactExportKeys(def?.key||'',rows),headers=keys.map(arCompactExportLabel),title=arCompactExportTitle(def);
   const data=rows.map(r=>keys.map(k=>arCompactCellValue(r,k)));
   const aoa=[[title,...Array(Math.max(0,headers.length-1)).fill('')],headers,...data];
   const ws=XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols']=keys.map(k=>({wch:arCompactColWidth(k)}));
+  // v4.87: 마지막입금일·미수시작일에 수기값('· 수기 12/28~' 등)이 함께 적히면 열 너비를 글자 길이에 맞춰 늘린다.
+  const wideKeys=new Set(['lastPayment','outstanding']);
+  const displayLen=v=>[...String(v??'')].reduce((s,ch)=>s+(ch.charCodeAt(0)>0x2e80?2:1),0);
+  ws['!cols']=keys.map((k,i)=>{
+    let w=arCompactColWidth(k);
+    if(wideKeys.has(k)){
+      const maxLen=data.reduce((m,row)=>Math.max(m,displayLen(row[i])),0);
+      w=Math.max(w,Math.min(36,maxLen+2));
+    }
+    return {wch:w};
+  });
   ws['!rows']=[{hpt:27},{hpt:23}];
   const endCol=XLSX.utils.encode_col(Math.max(0,headers.length-1));
   ws['!autofilter']={ref:`A2:${endCol}${Math.max(2,aoa.length)}`};
@@ -430,7 +449,7 @@ async function arWriteBoxExcelV467(workbook,filename,rows,boxKey){
   const zip=await JSZip.loadAsync(raw);
   const sheet=zip.file('xl/worksheets/sheet1.xml');
   if(!sheet||!zip.file('xl/styles.xml'))throw new Error('엑셀 내부 서식 파일이 없어 내보낼 수 없습니다.');
-  const xml=await sheet.async('string'),keys=arCompactExportKeys(boxKey);
+  const xml=await sheet.async('string'),keys=arCompactExportKeys(boxKey,rows);
   zip.file('xl/worksheets/sheet1.xml',arBoxCenterSheetXmlV467(xml,rows,keys));
   zip.file('xl/styles.xml',arBoxStyleSheetXmlV467());
   const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE'});

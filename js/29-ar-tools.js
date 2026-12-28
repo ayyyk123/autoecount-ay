@@ -432,7 +432,8 @@ arCellHtml=function(r,key,boxKey){
   if(key==='outstanding'){
     const txt=arDisplayOutstanding(r)||'-';
     const manual=String(r?.action?.manualOutstanding||'').trim(),automatic=String(r?.outstandingLabel||'').trim();
-    const clean=v=>String(v||'').replace(/[\s~～]/g,'');
+    // v4.87: 12/28 과 12/28~ 는 의미가 다른 값이므로 ~를 지우지 않고 비교한다.
+    const clean=v=>String(v||'').trim().replace(/～/g,'~').replace(/\s+/g,'');
     const different=!!(manual&&automatic&&clean(manual)!==clean(automatic));
     const hint=`미수시작일 · 자동 추정: ${automatic||'없음'} · 수기기록: ${manual||'없음'} · 잔액파일 기준으로 재계산`;
     return `<span class="arEditableValue${manual?' manual':''}" title="${escAttr(hint)}" ondblclick="arBeginFieldEdit(event,'${escAttr(r.code)}','outstanding')">${esc(txt)}</span>${different?`<span class="arManualBadge" title="${escAttr(hint)}">자동 ${esc(automatic)}</span>`:''}`;
