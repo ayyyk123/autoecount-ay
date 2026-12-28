@@ -659,6 +659,8 @@ async function commitCustomerMasterEntries(entries,fileName,allowedAliases=null)
           const previous=old.result?.customer,through=customerDayBefore(start),history=[...(old.alias?.history||[])];
           if(!history.some(h=>norm(h.code)===oldCode&&h.through===through))history.push({code:oldCode,name:old.alias?.targetName||previous?.name||'',jangkiName:old.alias?.targetJangkiName||previous?.jangkiName||'',through,source:'previousRule'});
           const data={...(old.alias||{}),alias:key,manualCode:future.value,targetName:future.customer?.name||'',targetJangkiName:future.customer?.jangkiName||'',history,disabled:false,source:old.alias?.source||'masterHistoryAuto',updatedAt:firebase.firestore.FieldValue.serverTimestamp()};
+          // 거래처리스트가 자동으로 바꾼 코드에는 수기 저장일을 남기지 않는다(적용일·history 판정 유지).
+          delete data.manualCodeFrom;
           updates.push(data);
           changed.push(`${key}: ${oldCode} → ${future.value} (${start}부터 적용 예정)`);
           continue;
@@ -684,6 +686,8 @@ async function commitCustomerMasterEntries(entries,fileName,allowedAliases=null)
         // 적용일 불명이면 구코드의 유효기간을 만들어낼 수 없다. 기본 연결은 새 목록을 사용한다.
         if(old.alias||history.length){
           const data={...(old.alias||{}),alias:key,manualCode:newCode,targetName:target?.name||old.alias?.targetName||'',targetJangkiName:target?.jangkiName||'',history,disabled:false,source:old.alias?.source||'masterHistoryAuto',updatedAt:firebase.firestore.FieldValue.serverTimestamp()};
+          // 거래처리스트가 자동으로 바꾼 코드에는 수기 저장일을 남기지 않는다(적용일·history 판정 유지).
+          delete data.manualCodeFrom;
           updates.push(data);
         }
       }

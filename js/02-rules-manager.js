@@ -571,6 +571,10 @@ async function saveCustomerRuleFromManager(){try{
   // 거래처리스트에 아직 등록/그룹 지정되지 않은 신규 거래처도 허용한다.
   data.explicitUserMatch=true;
   const existing=cloud.customerAliases?.get(alias);
+  // v5.02: 수기 저장일(YYYYMMDD). 이 날짜부터는 사용자가 고른 코드를 우선하고,
+  // 그 전 날짜는 기존 적용일·history 판정을 지켜 과거 매출 변환을 보존한다.
+  // 같은 코드를 다시 저장할 때는 처음 수기 저장한 날을 유지한다.
+  data.manualCodeFrom=(existing?.explicitUserMatch===true&&norm(existing?.manualCode)===norm(data.manualCode)&&norm(existing?.manualCodeFrom||''))||customerAsOf();
   if(existing?.history) data.history=[...existing.history];
   const choice=await validateNewJangkiAlias(alias,data.manualCode);
   if(!choice.save){setRuleStatus('rulesCustomerStatus',esc(choice.message),'warn');return;}
