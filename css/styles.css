@@ -1067,6 +1067,9 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
 .inv-adj-add-total{margin:7px 0 2px;padding:6px 9px;border-radius:7px;background:#eef2ff;border:1px dashed #a5b4fc;font-size:12px;color:#1e3a8a;line-height:1.45}
 .inv-adj-add-total b{font-size:13px;font-variant-numeric:tabular-nums}
 .inv-adj-add-total .inv-muted{font-size:11px}
+.inv-adj-edit-total{margin:6px 0 2px}
+.inv-adj-edit-total b{font-size:13px;font-variant-numeric:tabular-nums}
+.inv-adj-edit-total .inv-muted{font-size:11px;line-height:1.45}
 .inv-adj-add-header{display:grid;grid-template-columns:1.15fr .7fr 1.45fr 1.15fr;gap:6px 8px}
 .inv-adj-add-header .inv-filter-field{min-width:0;flex:none;width:100%}
 .inv-adj-add-summary-note{display:block;margin:4px 0 0;line-height:1.45}
@@ -1115,6 +1118,10 @@ tr.arSyncResolvedTodayV460:not(.arShipBlocked) > td .arInlineCell{color:#2563eb 
   .inv-adj-actions .btn{flex:1 1 auto}
   .inv-adj-title b{font-size:13px}
   .inv-adj-table td,.inv-adj-table th{font-size:10px}
+  /* 수정 폼은 9칸 표 안(inline row)이라 표 폭(최소 760px)을 따라가 가로로 넘친다 →
+     모바일에서는 표 스크롤 영역의 왼쪽에 붙여(sticky) 화면 폭 안에 들어오게 한다. */
+  .inv-adj-edit-row td{padding-left:0;padding-right:0}
+  .inv-adj-edit-row .inv-adj-inline-form{position:sticky;left:0;width:calc(100vw - 112px);max-width:100%;box-sizing:border-box}
 }
 
 /* ── 재고관리 현재고 — 체크박스 다중선택 필터 팝오버 (품목코드 · 컬러 · 사이즈 · 상태 · 시즌) ── */
