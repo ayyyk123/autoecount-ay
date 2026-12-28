@@ -505,6 +505,11 @@ runArMonday=async function(){
   4) Firebase 저장 없이 화면상 재계산만 수행. 원본 엑셀은 앱에 따로 동기화된 경우에만 분석에 사용됨.
 */
 let arAutoFirstDatesV486=true;
+/* v4.87: `12/28`(하루)과 `12/28~`(계속)은 서로 다른 값이다.
+   비교할 때 ~를 지우지 않고, 공백과 전각 물결표(～ → ~)만 맞춰서 비교한다. */
+function arDateCompareKeyV487(v){
+  return String(v||'').trim().replace(/～/g,'~').replace(/\s+/g,'');
+}
 function arDatePairV486(r,field){
   const isOutstanding=field==='outstanding';
   const manual=isOutstanding?String(r?.action?.manualOutstanding??'').trim():ymd(r?.action?.manualLastPayment||'');
@@ -512,8 +517,7 @@ function arDatePairV486(r,field){
   const autoUsable=!!automatic && !(isOutstanding && /^거래이력 부족/.test(automatic));
   const preferred=arAutoFirstDatesV486 ? (autoUsable?automatic:manual) : (manual||automatic);
   const source=arAutoFirstDatesV486&&autoUsable?'자동':manual?'수기':'자동';
-  const clean=v=>String(v||'').replace(/[\s~～]/g,'');
-  const different=!!(manual&&automatic&&clean(manual)!==clean(automatic));
+  const different=!!(manual&&automatic&&arDateCompareKeyV487(manual)!==arDateCompareKeyV487(automatic));
   return {manual,automatic,preferred:preferred||'',source,different,autoUsable};
 }
 const _arCellHtmlV486=arCellHtml;
@@ -538,12 +542,31 @@ arPlainValue=function(r,key){
   if(key==='lastPayment')return arDatePairV486(r,key).preferred;
   return _arPlainValueV486(r,key);
 };
+/* v4.87: 엑셀 내보내기도 화면과 같은 기준으로 수기입력값을 함께 적는다.
+     자동 우선 → 12/24(목) · 수기 12/18  /  12/28 · 수기 12/28~
+     수기 우선 → 12/18(금) · 자동 12/24  /  12/28~ · 자동 12/28
+   이렇게 해야 수기입력한 마지막입금일과 미수시작일(~ 포함)이 엑셀에서 빠지지 않는다. */
+function arDateExportTextV487(p,isOutstanding){
+  if(!p)return '';
+  const mainRaw=String(p.preferred||'');
+  if(!mainRaw)return '';
+  const mainTxt=isOutstanding?mainRaw:(ymd(mainRaw)?arShortDateWeekday(ymd(mainRaw)):mainRaw);
+  if(!p.different)return mainTxt;
+  if(p.source==='자동'){
+    const manualRaw=String(p.manual||'');if(!manualRaw)return mainTxt;
+    const manualTxt=isOutstanding?manualRaw:arShortDate(manualRaw);
+    return manualTxt?`${mainTxt} · 수기 ${manualTxt}`:mainTxt;
+  }
+  if(!p.autoUsable)return mainTxt;
+  const autoRaw=String(p.automatic||'');if(!autoRaw)return mainTxt;
+  const autoTxt=isOutstanding?autoRaw:arShortDate(autoRaw);
+  return autoTxt?`${mainTxt} · 자동 ${autoTxt}`:mainTxt;
+}
 const _arExportRowObjectV486=arExportRowObject;
 arExportRowObject=function(r){
   const o=_arExportRowObjectV486(r);
-  const p=arDatePairV486(r,'lastPayment');
-  o.lastPayment=p.preferred&&ymd(p.preferred)?arShortDateWeekday(ymd(p.preferred)):p.preferred;
-  o.outstanding=arDatePairV486(r,'outstanding').preferred;
+  o.lastPayment=arDateExportTextV487(arDatePairV486(r,'lastPayment'),false);
+  o.outstanding=arDateExportTextV487(arDatePairV486(r,'outstanding'),true);
   return o;
 };
 window.arRecalcSavedDatesV486=async function(){
