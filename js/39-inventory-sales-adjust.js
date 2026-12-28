@@ -358,20 +358,220 @@ function invAdjAllSalesRowsForAdjust(){
   const extra=invAdjDerivedJobSalesRows(base);
   return extra.length?base.concat(extra):base;
 }
+/* 품목코드(품목) 드롭다운 후보: 재고 SKU만 쓰면 기초재고·패킹리스트·발주가 비어 있을 때 목록이 텅 빈다.
+   → ① 재고 SKU(InvCalc.buildCatalog) ② 매출변환 판매행(invAdjAllSalesRowsForAdjust) ③ 규칙관리에서 불러온 이카운트 품목리스트(cloud.items·cloud.aliases)
+   세 곳을 합쳐 중복 제거·정렬한다. (값 = 품목코드, 라벨 = 이카운트 품목명 — 목록에 없는 코드를 직접 입력해도 그대로 저장된다) */
+function invAdjStyleChoices(catalog){
+  const map=new Map(); /* 품목코드 -> 품목명(라벨, 없으면 '') */
+  const add=(code,label)=>{
+    const c=norm(code);if(!c)return;
+    const lb=norm(label||'');
+    if(!map.has(c)||(!map.get(c)&&lb))map.set(c,lb);
+  };
+  try{for(const s of catalog.styles.keys())add(s,'');}catch(e){}
+  try{for(const r of (invAdjAllSalesRowsForAdjust()||[]))add(r&&r.name,'');}catch(e){}
+  try{
+    if(typeof cloud!=='undefined'&&cloud){
+      for(const it of (cloud.items||[]))add(it&&it.code,it&&it.name);
+      if(cloud.aliases&&typeof cloud.aliases.forEach==='function'){
+        for(const a of cloud.aliases.values())if(a&&!a.disabled)add(a.itemCode,a.itemName);
+      }
+    }
+  }catch(e){}
+  return [...map.entries()].sort((a,b)=>String(a[0]).localeCompare(String(b[0]),'ko',{numeric:true}));
+}
 function invAdjDatalistsHtml(){
   let html='';
   try{
     const catalog=InvCalc.buildCatalog(invStateLikeFromGlobal());
-    const styles=[...catalog.styles.keys()].sort((a,b)=>String(a).localeCompare(String(b),'ko',{numeric:true}));
+    const styles=invAdjStyleChoices(catalog);
     const colors=[...new Set([...(catalog.colorsAll||[])])].sort((a,b)=>String(a).localeCompare(String(b),'ko'));
     const sizes=[...new Set([...(catalog.sizesAll||[])])].sort((a,b)=>invSizeOrder(a)-invSizeOrder(b));
     const custs=[...new Set((invAdjAllSalesRowsForAdjust()||[]).map(r=>norm(r.cust)).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ko'));
-    html+=`<datalist id="invAdjStyleList">${styles.map(v=>`<option value="${invEscAttr(v)}"></option>`).join('')}</datalist>`;
+    html+=`<datalist id="invAdjStyleList">${styles.map(([v,lb])=>`<option value="${invEscAttr(v)}"${lb?` label="${invEscAttr(lb)}"`:''}></option>`).join('')}</datalist>`;
     html+=`<datalist id="invAdjColorList">${colors.map(v=>`<option value="${invEscAttr(v)}"></option>`).join('')}</datalist>`;
     html+=`<datalist id="invAdjSizeList">${sizes.map(v=>`<option value="${invEscAttr(v)}"></option>`).join('')}</datalist>`;
     html+=`<datalist id="invAdjCustList">${custs.map(v=>`<option value="${invEscAttr(v)}"></option>`).join('')}</datalist>`;
   }catch(e){}
   return html;
+}
+/* ── 매출 수동 추가: 품목 줄 목록(거래처 1장 · 여러 품목 줄) ──
+   · 첫 줄 입력칸은 기존 DOM id(invAdjAddStyle/Color/Size/Qty/Amount)를 그대로 유지한다.
+   · 줄을 추가/삭제하면 첫 줄로 올라온 줄에만 id를 다시 붙이고(인덱스 0), 나머지 줄은 data-inv-row-field 로만 읽는다. */
+function invAdjAddRowHtml(withIds){
+  const id=f=>withIds?` id="${f}"`:'';
+  return `<div class="inv-adj-add-row" data-inv-row="0">
+    <div class="inv-adj-add-row-head"><span class="inv-adj-row-no">품목 <b>1</b></span><button type="button" class="btn danger inv-btn-sm inv-adj-row-del" data-inv-row-del onclick="invSalesAdjRemoveRow(this)" hidden>삭제</button></div>
+    <div class="inv-adj-row-grid">
+      <label class="inv-filter-field"><small>품목코드(품목)</small><input${id('invAdjAddStyle')} data-inv-row-field="style" type="text" list="invAdjStyleList" placeholder="예: B-S1" oninput="invSalesAdjUpdateAddPreview()"></label>
+      <label class="inv-filter-field"><small>컬러</small><input${id('invAdjAddColor')} data-inv-row-field="color" type="text" list="invAdjColorList" placeholder="예: BLACK"></label>
+      <label class="inv-filter-field"><small>사이즈</small><input${id('invAdjAddSize')} data-inv-row-field="size" type="text" list="invAdjSizeList" placeholder="예: S / 32"></label>
+      <label class="inv-filter-field"><small>수량</small><input${id('invAdjAddQty')} data-inv-row-field="qty" type="number" step="1" placeholder="0" oninput="invSalesAdjUpdateAddPreview()"></label>
+      <label class="inv-filter-field"><small>단가(공급가액)</small><input${id('invAdjAddAmount')} data-inv-row-field="unit" type="number" step="1" placeholder="0" oninput="invSalesAdjUpdateAddPreview()"></label>
+      <div class="inv-adj-row-subtotal" data-inv-row-subtotal>소계 <b>0원</b></div>
+    </div>
+    <div class="inv-adj-row-err" data-inv-row-err role="alert"></div>
+  </div>`;
+}
+function invAdjAddRows(){
+  try{return [...document.querySelectorAll('#invAdjAddRows .inv-adj-add-row')];}catch(e){return [];}
+}
+function invAdjReindexAddRows(){
+  const rows=invAdjAddRows();
+  const ids={style:'invAdjAddStyle',color:'invAdjAddColor',size:'invAdjAddSize',qty:'invAdjAddQty',unit:'invAdjAddAmount'};
+  rows.forEach((row,i)=>{
+    row.dataset.invRow=String(i);
+    const no=row.querySelector('.inv-adj-row-no b');if(no)no.textContent=String(i+1);
+    const del=row.querySelector('[data-inv-row-del]');if(del)del.hidden=rows.length<2;
+    for(const f of Object.keys(ids)){
+      const inp=row.querySelector(`[data-inv-row-field="${f}"]`);if(!inp)continue;
+      if(i===0){if(inp.id!==ids[f])inp.id=ids[f];}
+      else if(inp.id)inp.removeAttribute('id');
+    }
+  });
+  return rows;
+}
+function invSalesAdjAddRow(){
+  const box=document.getElementById('invAdjAddRows');
+  if(!box)return;
+  const wrap=document.createElement('div');
+  wrap.innerHTML=invAdjAddRowHtml(false);
+  const row=wrap.firstElementChild;
+  if(!row)return;
+  box.appendChild(row);
+  invAdjReindexAddRows();
+  invSalesAdjUpdateAddPreview();
+  const first=row.querySelector('[data-inv-row-field="style"]');
+  if(first)try{first.focus();}catch(e){}
+}
+function invSalesAdjRemoveRow(btn){
+  const row=btn&&btn.closest?btn.closest('.inv-adj-add-row'):null;
+  if(!row)return;
+  const box=document.getElementById('invAdjAddRows');
+  if(!box||invAdjAddRows().length<=1)return; /* 마지막 1줄은 삭제하지 않는다 */
+  row.remove();
+  invAdjReindexAddRows();
+  invSalesAdjUpdateAddPreview();
+}
+function invAdjAddRowValues(row){
+  const get=f=>{const el=row?row.querySelector(`[data-inv-row-field="${f}"]`):null;return el?el.value:'';};
+  const style=norm(get('style')).toUpperCase().replace(/\s+/g,'');
+  const color=norm(get('color')).toUpperCase().replace(/\s+/g,' ');
+  const size=norm(get('size')).toUpperCase().replace(/\s+/g,'');
+  const qty=invAdjNumText(get('qty')); /* 빈칸·글자 = NaN → 검증에서 걸러진다 */
+  const unit=invAdjNumText(get('unit')); /* 단가(공급가액) — 줄 소계(총 공급가액) = 수량 × 단가 */
+  const amount=roundAway((Number.isFinite(qty)?qty:0)*(Number.isFinite(unit)?unit:0));
+  return {style,color,size,qty,unit,amount};
+}
+/* ── 매출 수동 추가 '적요'(inventorySalesAdjustments.summary) ↔ 기존 '판매 적요' 연결 ──
+   · 원본 jobs·state.salesRows·state.cashReceiptRows는 DB에 다시 저장하지 않는다(원본 불변).
+   · 화면 표시·엑셀 내보내기용 복사본(state.salesRows → 판매입력 엑셀 17번째 칸 r[16] / cashReceiptRows → 현금영수증 '원 적요')에만
+     같은 날짜·채널·거래처의 add 보정 summary를 appendMemoText(중복 방지)로 합친다. 금액·수량은 절대 건드리지 않는다.
+   · 같은 전표(batchId)의 여러 품목 줄은 적요를 한 번만 붙인다. */
+function invAdjSummaryKey(dateYmd,channel,customer){
+  const ch=channel==='store'?'store':'warehouse';
+  return `${invDashToYmd(dateYmd)}|${ch}|${norm(customer).toUpperCase()}`;
+}
+function invAdjSummaryVoucherMap(){
+  const map=new Map();
+  const list=(typeof invState!=='undefined'&&invState&&Array.isArray(invState.salesAdjustments))?invState.salesAdjustments:[];
+  const addList=list.filter(a=>a&&a.action==='add'&&norm(a.summary))
+    .slice().sort((a,b)=>Number(a.createdAtMs||0)-Number(b.createdAtMs||0)||String(a.id||'').localeCompare(String(b.id||'')));
+  const seen=new Set();
+  for(const a of addList){
+    const date=invDashToYmd(a.date);
+    if(!date)continue;
+    const ch=a.channel==='store'?'store':'warehouse';
+    const k=invAdjSummaryKey(date,ch,a.customer);
+    const bk=k+'|'+(a.batchId||a.id);
+    if(seen.has(bk))continue; /* 한 전표(batchId)의 여러 품목 줄 → 적요를 한 번만 */
+    seen.add(bk);
+    if(!map.has(k))map.set(k,[]);
+    map.get(k).push({batchId:a.batchId||'',summary:norm(a.summary),customer:norm(a.customer),date,channel:ch});
+  }
+  return map;
+}
+function invAdjSummariesForRows(dateYmd,channel,customers,mapArg){
+  const map=mapArg||invAdjSummaryVoucherMap();
+  if(!map.size||!invDashToYmd(dateYmd))return [];
+  const out=[],seen=new Set();
+  for(const c of customers||[]){
+    const k=invAdjSummaryKey(dateYmd,channel,c);
+    for(const v of (map.get(k)||[])){
+      const id=v.batchId||v.summary;
+      if(seen.has(id))continue;
+      seen.add(id);out.push(v);
+    }
+  }
+  return out;
+}
+function invAdjCustomerAliasesForSalesRow(row,meta){
+  const out=[],seen=new Set();
+  const add=v=>{const s=norm(v);if(!s)return;const u=s.toUpperCase();if(seen.has(u))return;seen.add(u);out.push(s);};
+  try{add(row&&row[3]);}catch(e){}
+  try{add(row&&row[2]);}catch(e){}
+  try{add(meta&&meta.cust);}catch(e){}
+  try{
+    const code=norm(row&&row[2]||'');
+    const cs=(typeof cloud!=='undefined'&&cloud&&cloud.runtimeCustomers)||[];
+    const c=cs.find(x=>x&&norm(x.code)===code);
+    if(c){add(c.name);add(c.jangkiName);}
+    if(typeof cloud!=='undefined'&&cloud&&cloud.customerAliases&&typeof cloud.customerAliases.get==='function'){
+      const raw=norm((meta&&meta.cust)||(row&&row[3])||'');
+      const al=raw?cloud.customerAliases.get(raw):null;
+      if(al){add(al.targetName);add(al.targetJangkiName);add(al.manualCode);}
+    }
+  }catch(e){}
+  return out;
+}
+function invAdjApplySummariesToSalesRows(){
+  /* state.salesRows의 기존 판매 적요(r[16])에 매출 수동 추가의 적요를 같은 규칙(장끼 첫 품목행)으로 합친다.
+     applyAllSalesMemos()가 baseSalesRows에서 state.salesRows를 새로 만든 직후에 불린다. */
+  try{
+    if(typeof state==='undefined'||!state||!(state.salesRows||[]).length)return {applied:0};
+    const rows=state.salesRows,meta=state.salesRowMeta||[],map=invAdjSummaryVoucherMap();
+    if(!map.size)return {applied:0};
+    let applied=0;
+    for(let i=0;i<rows.length;i++){
+      const row=rows[i],m=meta[i]||{};
+      if(!row||!m.first)continue; /* 기존 장끼 적요와 같이 전표 첫 품목행에만 */
+      const date=invDashToYmd(row[0]||m.date||'');
+      const ch=m.loc==='store'?'store':'warehouse';
+      const list=invAdjSummariesForRows(date,ch,invAdjCustomerAliasesForSalesRow(row,m),map);
+      if(!list.length)continue;
+      const before=norm(row[16]||'');
+      let next=before;
+      for(const v of list)next=appendMemoText(next,v.summary)||'';
+      if(next!==before){row[16]=next;applied++;}
+    }
+    return {applied};
+  }catch(e){console.warn('매출 수동 추가 적요 → 판매 적요 연결 오류',e);return {applied:0};}
+}
+function invAdjReceiptMemoText(r){
+  /* 현금영수증 발급대상 행의 '원 적요'(r.memo) — 원본 memo 뒤에 같은 날짜·매장·거래처의 매출 수동 추가 적요를 합쳐 보여 준다. */
+  let memo=norm(r&&r.memo||'');
+  try{
+    const date=invDashToYmd(r&&r.date||'');
+    if(!date)return memo;
+    const cust=norm((r&&r.customer)||'일반거래처');
+    const list=invAdjSummariesForRows(date,'store',[cust]);
+    for(const v of list)memo=appendMemoText(memo,v.summary)||'';
+  }catch(e){}
+  return memo;
+}
+function invAdjRefreshSalesSummaryLink(){
+  try{if(typeof applyAllSalesMemos==='function')applyAllSalesMemos();}catch(e){}
+  try{if(typeof renderReceiptSummary==='function'&&typeof state!=='undefined'&&state&&(state.cashReceiptRows||[]).length)renderReceiptSummary(state.cashReceiptRows||[],state.receiptWarnings||[]);}catch(e){}
+}
+/* 보정 레코드의 선택 필드 summary(적요 — 현금영수증 적요 등) 조회.
+   · 추가(action:'add') 레코드에만 summary가 있을 수 있고(비어 있으면 필드 자체를 저장하지 않음 — 기존 레코드 스키마 그대로)
+   · 이후 그 행을 수정해도 addId/adjustIds로 원래 추가 레코드의 적요를 찾아 내역 화면에 보여 준다. */
+function invAdjRowSummary(r,adjs){
+  if(!r)return '';
+  const list=adjs||(typeof invState!=='undefined'&&invState&&invState.salesAdjustments)||[];
+  if(r.addId){const a=list.find(x=>x&&String(x.id)===String(r.addId)&&x.summary);if(a)return String(a.summary||'');}
+  for(const id of (r.adjustIds||[])){const a=list.find(x=>x&&String(x.id)===String(id)&&x.summary);if(a)return String(a.summary||'');}
+  return '';
 }
 function invAdjLastMemo(targetKey){
   const list=(invState.salesAdjustments||[]).filter(a=>String(a.targetKey||'')===String(targetKey||'')&&a.memo);
@@ -395,14 +595,14 @@ function invAdjMatchLabel(catalog,row,m){
   }catch(e){return '';}
 }
 function invAdjHistoryHtml(adjs){
-  if(!(adjs||[]).length)return `<div class="inv-subbox inv-adj-history"><h4>수정 기록 (0건)</h4><div class="inv-empty">이 날짜에 저장된 보정(수정·추가·삭제) 기록이 없습니다.</div><div class="inv-hint inv-small">행을 수정·삭제하거나 <b>+ 매출 수동 추가</b>를 하면 여기에 원본 vs 수정 후 값·변경 시각·메모가 쌓입니다.</div></div>`;
+  if(!(adjs||[]).length)return `<div class="inv-subbox inv-adj-history"><h4>수정 기록 (0건)</h4><div class="inv-empty">이 날짜에 저장된 보정(수정·추가·삭제) 기록이 없습니다.</div><div class="inv-hint inv-small">행을 수정·삭제하거나 <b>+ 매출 수동 추가</b>를 하면 여기에 원본 vs 수정 후 값·변경 시각·적요·메모가 쌓입니다.</div></div>`;
   let h=`<div class="inv-subbox inv-adj-history"><h4>수정 기록 (${adjs.length}건) <span class="inv-muted inv-small">최신 순 · [보정 취소]를 누르면 그 보정만 빼고 원본 기준으로 다시 계산합니다.</span></h4>`;
-  h+=`<div class="inv-table-wrap"><table class="inv-table inv-small-table inv-adj-history-table"><thead><tr><th>변경 시각</th><th>구분</th><th>거래처</th><th>구분(창고/매장)</th><th>원본 (품목·컬러·사이즈 · 수량 · 금액)</th><th>수정 후 (품목·컬러·사이즈 · 수량 · 금액)</th><th>메모</th><th>관리</th></tr></thead><tbody>`;
+  h+=`<div class="inv-table-wrap"><table class="inv-table inv-small-table inv-adj-history-table"><thead><tr><th>변경 시각</th><th>구분</th><th>거래처</th><th>구분(창고/매장)</th><th>원본 (품목·컬러·사이즈 · 수량 · 금액)</th><th>수정 후 (품목·컬러·사이즈 · 수량 · 금액)</th><th>적요</th><th>메모</th><th>관리</th></tr></thead><tbody>`;
   for(const a of adjs){
     const act=a.action==='edit'?'<span class="inv-badge warn">수정</span>':(a.action==='add'?'<span class="inv-badge info">추가</span>':'<span class="inv-badge bad">삭제</span>');
     const before=invAdjSnapHtml(a.before,a.action==='add'?'— (신규 추가)':'—');
     const after=invAdjSnapHtml(a.after,a.action==='delete'?'삭제됨':'—');
-    h+=`<tr><td>${invEsc(invAdjTimeText(a.createdAtMs))}</td><td>${act}</td><td>${invEsc(a.customer||'—')}</td><td>${a.channel==='store'?'매장':(a.channel==='warehouse'?'창고':'—')}</td><td>${before}</td><td>${after}</td><td>${invEsc(a.memo||'')}</td><td><button type="button" class="btn danger inv-btn-sm" data-inv-key="${invEscAttr(a.id)}" onclick="invCancelSalesAdjustment(this.dataset.invKey)">보정 취소</button></td></tr>`;
+    h+=`<tr><td>${invEsc(invAdjTimeText(a.createdAtMs))}</td><td>${act}</td><td>${invEsc(a.customer||'—')}</td><td>${a.channel==='store'?'매장':(a.channel==='warehouse'?'창고':'—')}</td><td>${before}</td><td>${after}</td><td>${invEsc(a.summary||'')}</td><td>${invEsc(a.memo||'')}</td><td><button type="button" class="btn danger inv-btn-sm" data-inv-key="${invEscAttr(a.id)}" onclick="invCancelSalesAdjustment(this.dataset.invKey)">보정 취소</button></td></tr>`;
   }
   h+=`</tbody></table></div><div class="inv-hint inv-small">보정 기록은 <b>inventorySalesAdjustments</b>(원본 + 보정 오버레이)에만 저장되며, 매출변환 원본 작업(jobs)과 원본 정산 금액은 그대로 보존됩니다.</div></div>`;
   return h;
@@ -506,21 +706,24 @@ function invSalesDatePanelInnerHtml(dateArg,locArg,mountId,closable,jobId){
   if(addOpen){
     const defCh=loc==='store'?'store':'warehouse';
     html+=`<div class="inv-adj-form inv-adj-add-form">
-      <div class="inv-adj-form-title"><b>+ 매출 수동 추가</b> <span class="inv-muted inv-small">${invEsc(dateDash)}${loc?` · ${loc==='store'?'매장':'창고'}`:''} · 품목·컬러·사이즈·수량·금액·창고/매장·거래처·메모를 입력하세요</span></div>
-      <div class="inv-adj-form-grid">
-        <label class="inv-filter-field"><small>품목코드(품목)</small><input id="invAdjAddStyle" type="text" list="invAdjStyleList" placeholder="예: B-S1"></label>
-        <label class="inv-filter-field"><small>컬러</small><input id="invAdjAddColor" type="text" list="invAdjColorList" placeholder="예: BLACK"></label>
-        <label class="inv-filter-field"><small>사이즈</small><input id="invAdjAddSize" type="text" list="invAdjSizeList" placeholder="예: S / 32"></label>
-        <label class="inv-filter-field"><small>수량</small><input id="invAdjAddQty" type="number" step="1" placeholder="0"></label>
-        <label class="inv-filter-field"><small>금액(공급가액)</small><input id="invAdjAddAmount" type="number" step="1" placeholder="0"></label>
+      <div class="inv-adj-form-title"><b>+ 매출 수동 추가</b> <span class="inv-muted inv-small">${invEsc(dateDash)}${loc?` · ${loc==='store'?'매장':'창고'}`:''} · 거래처 1장(전표) 단위로 입력 — 위쪽 공통(거래처·창고/매장·적요·메모)은 한 번만, 아래 품목 줄마다 품목·컬러·사이즈·수량·단가를 입력하세요</span></div>
+      <div class="inv-adj-add-header">
+        <label class="inv-filter-field"><small>거래처</small><input id="invAdjAddCust" type="text" list="invAdjCustList" placeholder="예: 대전바코드"></label>
         <label class="inv-filter-field"><small>창고/매장</small><select id="invAdjAddChannel"><option value="warehouse" ${defCh==='warehouse'?'selected':''}>창고</option><option value="store" ${defCh==='store'?'selected':''}>매장</option></select></label>
-        <label class="inv-filter-field"><small>거래처</small><input id="invAdjAddCust" type="text" list="invAdjCustList" placeholder="예: 고객A"></label>
-        <label class="inv-filter-field inv-filter-keyword"><small>메모</small><input id="invAdjAddMemo" type="text" placeholder="예: 이카운트 추가분"></label>
+        <label class="inv-filter-field"><small>적요(현금영수증 등)</small><input id="invAdjAddSummary" type="text" placeholder="선택 입력 · 예: 현금영수증 010-1234-5678"></label>
+        <label class="inv-filter-field"><small>메모</small><input id="invAdjAddMemo" type="text" placeholder="예: 이카운트 추가분"></label>
       </div>
+      <div class="inv-muted inv-small inv-adj-add-summary-note">적요는 새 칸이 아니라 기존 <b>판매 적요</b>(판매입력 엑셀 17번째 칸) · 현금영수증 <b>원 적요</b>와 같은 적요로 연결됩니다 — 같은 날짜·채널·거래처의 기존 판매행이 있으면 그 행에 같은 적요로 표시·내보내기됩니다.</div>
+      <div class="inv-adj-add-items" id="invAdjAddRows">${invAdjAddRowHtml(true)}</div>
+      <div class="inv-adj-add-items-bar">
+        <button type="button" class="btn light inv-btn-sm" id="invAdjAddRowBtn" onclick="invSalesAdjAddRow()">+ 품목 줄 추가</button>
+        <span class="inv-muted inv-small">품목이 여러 개면 줄을 추가하세요. 한 번에 저장하면 같은 전표(batchId)로 묶이고, 2줄 이상일 때 각 줄 [삭제] 버튼이 보입니다.</span>
+      </div>
+      <div class="inv-adj-add-total" id="invAdjAddTotalPreview" aria-live="polite">→ <b>1줄</b> · 총 수량 <b>0</b> · 총 공급가액 <b>0원</b></div>
       <div class="inv-actions">
-        <button type="button" class="btn inv-btn-sm" data-inv-date="${invEscAttr(dateYmd)}" data-inv-loc="${invEscAttr(loc)}" onclick="invSalesAdjSaveAdd(this.dataset.invDate,this.dataset.invLoc)">추가 저장</button>
+        <button type="button" class="btn inv-btn-sm" id="invAdjAddSaveBtn" data-inv-date="${invEscAttr(dateYmd)}" data-inv-loc="${invEscAttr(loc)}" onclick="invSalesAdjSaveAdd(this.dataset.invDate,this.dataset.invLoc)">추가 저장</button>
         <button type="button" class="btn light inv-btn-sm" onclick="invSalesAdjCloseAdd()">취소</button>
-        <span class="inv-muted inv-small">추가한 매출도 같은 보정 레이어에 {action:'add'}로 기록됩니다. · 부가세는 그 거래처 기준(부가세 적용 거래처는 공급가액의 10%, 부가세 없는 거래처는 0원)으로 자동 계산됩니다.</span>
+        <span class="inv-muted inv-small">각 줄 <b>소계 = 수량 × 단가</b>, <b>총 공급가액 = 줄별 소계 합</b>으로 계산해 줄마다 {action:'add'}로 저장합니다. 부가세는 그 거래처 기준(부가세 적용 거래처는 공급가액의 10%, 부가세 없는 거래처는 0원)으로 자동 계산됩니다.</span>
       </div>
     </div>`;
   }
@@ -564,7 +767,7 @@ function invSalesDatePanelInnerHtml(dateArg,locArg,mountId,closable,jobId){
               <label class="inv-filter-field"><small>컬러</small><input id="invAdjEditColor" type="text" value="${invEscAttr(eColor)}" list="invAdjColorList"></label>
               <label class="inv-filter-field"><small>사이즈</small><input id="invAdjEditSize" type="text" value="${invEscAttr(eSize)}" list="invAdjSizeList"></label>
               <label class="inv-filter-field"><small>수량</small><input id="invAdjEditQty" type="number" step="1" value="${invEscAttr(r.qty)}"></label>
-              <label class="inv-filter-field"><small>금액(공급가액)</small><input id="invAdjEditAmount" type="number" step="1" value="${invEscAttr(rAmt)}"></label>
+              <label class="inv-filter-field"><small>금액(공급가액·총액)</small><input id="invAdjEditAmount" type="number" step="1" value="${invEscAttr(rAmt)}"></label>
               <label class="inv-filter-field"><small>창고/매장</small><select id="invAdjEditChannel"><option value="warehouse" ${r.loc==='warehouse'?'selected':''}>창고</option><option value="store" ${r.loc==='store'?'selected':''}>매장</option></select></label>
               <label class="inv-filter-field"><small>거래처</small><input id="invAdjEditCust" type="text" value="${invEscAttr(r.cust)}" list="invAdjCustList"></label>
               <label class="inv-filter-field inv-filter-keyword"><small>메모</small><input id="invAdjEditMemo" type="text" placeholder="수정 사유 (예: 이카운트 수정 반영)" value="${invEscAttr(invAdjLastMemo(r.origKey))}"></label>
@@ -572,7 +775,7 @@ function invSalesDatePanelInnerHtml(dateArg,locArg,mountId,closable,jobId){
             <div class="inv-actions">
               <button type="button" class="btn inv-btn-sm" data-inv-key="${invEscAttr(r.origKey)}" onclick="invSalesAdjSaveEdit(this.dataset.invKey)">수정 저장</button>
               <button type="button" class="btn light inv-btn-sm" onclick="invSalesAdjCancelEdit()">취소</button>
-              <span class="inv-muted inv-small">저장하면 이 날짜의 매출·재고 판매(−)·현재고에 바로 반영됩니다. · 공급가액을 바꾸면 부가세도 10%로 다시 계산됩니다(부가세 적용 거래처 기준).</span>
+              <span class="inv-muted inv-small">저장하면 이 날짜의 매출·재고 판매(−)·현재고에 바로 반영됩니다. · 금액은 수량×단가로 곱하지 않고 입력한 값을 그대로 <b>총 공급가액</b>으로 저장합니다(기존 수정 방식 그대로). · 공급가액을 바꾸면 부가세도 10%로 다시 계산됩니다(부가세 적용 거래처 기준).</span>
             </div>
           </div></td></tr>`;
           continue;
@@ -581,9 +784,10 @@ function invSalesDatePanelInnerHtml(dateArg,locArg,mountId,closable,jobId){
         const mrow=invAdjResolveMatchRow(r,catalog);
         const matchTxt=invAdjMatchLabel(catalog,r,mrow);
         const dispColor=invAdjDisplayColor(r,mrow),dispSize=invAdjDisplaySize(r,mrow);
+        const rowSummary=invAdjRowSummary(r);
         html+=`<tr class="${r.adjusted?'inv-row-warn':''}" data-orig-key="${invEscAttr(r.origKey)}">
           <td>${r.loc==='store'?'<span class="inv-badge warn">매장</span>':'<span class="inv-badge info">창고</span>'}</td>
-          <td><b>${invEsc(r.name||'—')}</b>${badge} <span class="inv-muted inv-small">${matchTxt}</span></td>
+          <td><b>${invEsc(r.name||'—')}</b>${badge} <span class="inv-muted inv-small">${matchTxt}</span>${rowSummary?`<div class="inv-adj-summary-text">적요: ${invEsc(rowSummary)}</div>`:''}</td>
           <td>${invEsc(dispColor)}</td>
           <td>${invEsc(dispSize)}</td>
           <td class="inv-num">${r.qty<0?invFmtSigned(r.qty):invFmtNum(r.qty)}</td>
@@ -614,7 +818,7 @@ let invAdjLoadPromise=null;
 function invEnsureInventoryLoadedForAdjust(){
   if(invState.loaded||invAdjLoadPromise)return;
   if(typeof invLoadAll!=='function')return;
-  invAdjLoadPromise=invLoadAll().then(()=>{invAdjLoadPromise=null;try{invRenderAdjMounts();}catch(e){}try{if(typeof refreshJobListSalesAmounts==='function')refreshJobListSalesAmounts();}catch(e){}}).catch(e=>{invAdjLoadPromise=null;});
+  invAdjLoadPromise=invLoadAll().then(()=>{invAdjLoadPromise=null;try{invAdjRefreshSalesSummaryLink();}catch(e){}try{invRenderAdjMounts();}catch(e){}try{if(typeof refreshJobListSalesAmounts==='function')refreshJobListSalesAmounts();}catch(e){}}).catch(e=>{invAdjLoadPromise=null;});
 }
 function invRenderAdjMounts(){
   const mounts=document.querySelectorAll('[data-inv-adj-mount]');
@@ -820,39 +1024,103 @@ async function invSalesAdjDeleteRow(targetKey){
   }
   invRefreshSalesAdjustUI();
 }
+/* 매출 수동 추가 — 거래처 1장(전표) 단위 + 여러 품목 줄.
+   · 기존에 저장된 보정 레코드(inventorySalesAdjustments)의 after.amount는 언제나 '총 공급가액'이라 스키마·InvCalc 계산식은 그대로 둔다.
+   · 줄마다 단가를 받아 여기서 소계(수량 × 단가)를 미리 보여 주고, 저장할 때도 수량 × 단가를 amount에 넣는다.
+   · 저장 시 모든 줄을 검증하고, 한 줄이라도 잘못되면 해당 줄에 포커스 + 안내 문구를 표시하고 아무것도 저장하지 않는다(부분 저장 방지).
+   · 한 번에 저장한 줄들은 같은 batchId로 묶고, 적요(summary)는 그 전표의 모든 줄에 같은 값으로 들어간다.
+   · 수정(edit) 폼은 기존처럼 입력한 금액을 총 공급가액으로 그대로 저장한다(여기서 다시 곱하지 않는다). */
+function invAdjNumText(raw){
+  const s=String(raw==null?'':raw).trim().replace(/,/g,'');
+  if(s==='')return NaN;
+  const n=Number(s);
+  return Number.isFinite(n)?n:NaN;
+}
+function invSalesAdjUpdateAddPreview(){
+  const rows=invAdjAddRows();
+  let totQty=0,totAmt=0;
+  for(const row of rows){
+    const v=invAdjAddRowValues(row);
+    const sub=row.querySelector('[data-inv-row-subtotal]');
+    if(sub){
+      const cls=v.amount<0?'inv-neg':(v.amount>0?'inv-pos':'');
+      sub.innerHTML=`소계 <b class="${cls}">${invFmtNum(v.amount)}원</b>`;
+    }
+    totQty+=Number.isFinite(v.qty)?v.qty:0;
+    totAmt+=Number(v.amount)||0;
+  }
+  const el=document.getElementById('invAdjAddTotalPreview');
+  if(!el)return;
+  const cls=totAmt<0?'inv-neg':(totAmt>0?'inv-pos':'');
+  el.innerHTML=`→ <b>${invFmtNum(rows.length)}줄</b> · 총 수량 <b>${invFmtNum(totQty)}</b> · 총 공급가액 <b class="${cls}">${invFmtNum(totAmt)}원</b>`;
+}
 async function invSalesAdjSaveAdd(dateArg,locArg){
   const dateYmd=invDashToYmd(dateArg);
   if(!dateYmd){invSalesAdjSetStatus('⚠ 날짜를 찾지 못했습니다.');return;}
   const val=id=>{const el=document.getElementById(id);return el?el.value:'';};
-  const style=norm(val('invAdjAddStyle')).toUpperCase().replace(/\s+/g,'');
-  const color=norm(val('invAdjAddColor')).toUpperCase().replace(/\s+/g,' ');
-  const size=norm(val('invAdjAddSize')).toUpperCase().replace(/\s+/g,'');
-  const qty=num(val('invAdjAddQty'));
-  const amount=num(val('invAdjAddAmount'));
   const channel=val('invAdjAddChannel')==='store'?'store':'warehouse';
   const customer=norm(val('invAdjAddCust'))||'(거래처 미상)';
   const memo=norm(val('invAdjAddMemo'));
-  if(!style){invSalesAdjSetStatus('⚠ 품목코드를 입력해 주세요.');try{document.getElementById('invAdjAddStyle').focus();}catch(e){}return;}
-  if(!Number.isFinite(qty)||qty===0){invSalesAdjSetStatus('⚠ 수량을 0이 아닌 숫자로 입력해 주세요.');try{document.getElementById('invAdjAddQty').focus();}catch(e){}return;}
-  if(!Number.isFinite(amount)){invSalesAdjSetStatus('⚠ 금액을 숫자로 입력해 주세요.');try{document.getElementById('invAdjAddAmount').focus();}catch(e){}return;}
-  const id=invAdjNewId();
-  const adj={
-    id,date:dateYmd,action:'add',targetKey:id,
-    channel,customer,
-    before:invAdjEmptySnap(),
-    after:{style,color,size,qty,amount},
-    memo,createdAtMs:Date.now()
-  };
-  invState.salesAdjustments.push(adj);
+  const summary=norm(val('invAdjAddSummary')); /* 선택 입력: 적요(현금영수증 적요 등) — 전표 공통 1개. 비어 있으면 레코드에 필드를 넣지 않는다 */
+  const rows=invAdjAddRows();
+  if(!rows.length){invSalesAdjSetStatus('⚠ 품목 줄이 없습니다. [+ 품목 줄 추가]로 품목 줄을 추가해 주세요.');return;}
+  /* 1) 모든 줄 검증 — 잘못된 줄을 전부 표시하고 첫 번째 잘못된 칸에 포커스. 한 줄이라도 잘못되면 저장하지 않는다. */
+  const parsed=[],bad=[];
+  rows.forEach((row,i)=>{
+    const errEl=row.querySelector('[data-inv-row-err]');
+    row.classList.remove('has-err');
+    if(errEl)errEl.textContent='';
+    const v=invAdjAddRowValues(row);
+    let err='',field='';
+    if(!v.style){err='품목코드를 입력해 주세요.';field='style';}
+    else if(!Number.isFinite(v.qty)||v.qty===0){err='수량을 0이 아닌 숫자로 입력해 주세요.';field='qty';}
+    else if(!Number.isFinite(v.unit)){err='단가를 숫자로 입력해 주세요.';field='unit';}
+    if(err){
+      row.classList.add('has-err');
+      if(errEl)errEl.textContent=`⚠ ${i+1}번째 줄: ${err}`;
+      bad.push({i,err,field,row});
+    }else{
+      parsed.push({i,v});
+    }
+  });
+  if(bad.length){
+    const first=bad[0];
+    const inp=first.row.querySelector(`[data-inv-row-field="${first.field}"]`);
+    if(inp)try{inp.focus();}catch(e){}
+    const more=bad.length>1?` 외 ${bad.length-1}줄`:"";
+    invSalesAdjSetStatus(`⚠ 저장하지 않았습니다 — ${first.i+1}번째 줄: ${first.err}${more}`);
+    return;
+  }
+  /* 2) 한 전표(batchId)로 묶어 줄마다 {action:'add'} 레코드 생성 — after.amount = 수량 × 단가(총 공급가액) */
+  const batchId=invAdjNewId();
+  const now=Date.now();
+  const adjs=parsed.map(({i,v})=>{
+    const id=invAdjNewId();
+    return {
+      id,date:dateYmd,action:'add',targetKey:id,
+      channel,customer,
+      before:invAdjEmptySnap(),
+      after:{style:v.style,color:v.color,size:v.size,qty:v.qty,amount:v.amount},
+      memo,...(summary?{summary}:{}),batchId,createdAtMs:now+i
+    };
+  });
+  const totalQty=adjs.reduce((s,a)=>s+Number(a.after.qty||0),0);
+  const totalAmt=adjs.reduce((s,a)=>s+Number(a.after.amount||0),0);
+  for(const a of adjs)invState.salesAdjustments.push(a);
+  let saved=0;
   try{
-    await invPersistSalesAdjustment(adj);
+    for(const a of adjs){await invPersistSalesAdjustment(a);saved++;}
     invState.ui.salesAdjAddOpen=false;
     invSalesAdjOpenCust(dateYmd,channel,customer);
-    invSalesAdjSetStatus(`✓ 매출 수동 추가 저장 — ${invYmdToDash(dateYmd)} ${channel==='store'?'매장':'창고'} · ${customer} · ${style} ${color} ${size} × ${qty} · ${invFmtNum(amount)}원 (재고 즉시 반영)`);
+    const linesTxt=adjs.slice(0,3).map(a=>`${[a.after.style,a.after.color,a.after.size].filter(Boolean).join(' ')} × ${invFmtNum(a.after.qty)} · ${invFmtNum(a.after.amount)}원`).join(' / ')+(adjs.length>3?` 외 ${adjs.length-3}줄`:'');
+    invSalesAdjSetStatus(`✓ 매출 수동 추가 저장 — ${invYmdToDash(dateYmd)} ${channel==='store'?'매장':'창고'} · ${customer} · ${adjs.length}줄 · 총 수량 ${invFmtNum(totalQty)} · 총 공급가액 ${invFmtNum(totalAmt)}원${summary?` · 적요 ${summary}`:''} (재고 즉시 반영) — ${linesTxt}`);
   }catch(e){
-    invState.salesAdjustments=invState.salesAdjustments.filter(x=>x.id!==adj.id);
-    invSalesAdjSetStatus('⚠ 저장 실패: '+(e.message||e));
+    /* 실패한 줄(아직 저장 못 한 줄)만 상태에서 되돌린다 — 이미 저장된 줄은 남긴다. */
+    const failIds=new Set(adjs.slice(saved).map(a=>a.id));
+    invState.salesAdjustments=invState.salesAdjustments.filter(x=>!failIds.has(x.id));
+    invSalesAdjSetStatus(`⚠ 저장 실패: ${(e&&e.message)||e}${saved?` (${saved}/${adjs.length}줄만 저장됨)`:''}`);
   }
+  invAdjRefreshSalesSummaryLink();
   invRefreshSalesAdjustUI();
 }
 async function invCancelSalesAdjustment(id){
@@ -868,6 +1136,7 @@ async function invCancelSalesAdjustment(id){
     invState.salesAdjustments.push(backup);
     invSalesAdjSetStatus('⚠ 보정 취소 실패: '+(e.message||e));
   }
+  invAdjRefreshSalesSummaryLink();
   invRefreshSalesAdjustUI();
 }
 window.invSalesDatePanelHtml=invSalesDatePanelHtml;
@@ -877,6 +1146,12 @@ window.invSalesAdjStartEdit=invSalesAdjStartEdit;
 window.invSalesAdjSaveEdit=invSalesAdjSaveEdit;
 window.invSalesAdjDeleteRow=invSalesAdjDeleteRow;
 window.invSalesAdjSaveAdd=invSalesAdjSaveAdd;
+window.invSalesAdjUpdateAddPreview=invSalesAdjUpdateAddPreview;
+window.invSalesAdjAddRow=invSalesAdjAddRow;
+window.invSalesAdjRemoveRow=invSalesAdjRemoveRow;
+window.invAdjApplySummariesToSalesRows=invAdjApplySummariesToSalesRows;
+window.invAdjReceiptMemoText=invAdjReceiptMemoText;
+window.invAdjRefreshSalesSummaryLink=invAdjRefreshSalesSummaryLink;
 window.invCancelSalesAdjustment=invCancelSalesAdjustment;
 window.invSalesAdjToggleCustRow=invSalesAdjToggleCustRow;
 window.invSalesAdjSetAllCusts=invSalesAdjSetAllCusts;

@@ -12,7 +12,7 @@ async function downloadCashReceipt(jobId=activeJobId,forceAll=false){
 }
 function downloadReceiptAuditList(){
   try{
-    const rows=(state.cashReceiptRows||[]).map(r=>{const c=currentReceiptConfirmations[r.id]||{};return [r.date,r.no,r.total,r.supply,r.tax,r.memo||'',c.confirmed?'확인완료':'미확인',c.issueDate||'',c.approvalNo||currentReceiptDraftApprovals[r.id]||''];});
+    const rows=(state.cashReceiptRows||[]).map(r=>{const c=currentReceiptConfirmations[r.id]||{};return [r.date,r.no,r.total,r.supply,r.tax,(typeof invAdjReceiptMemoText==='function'?invAdjReceiptMemoText(r):(r.memo||'')),c.confirmed?'확인완료':'미확인',c.issueDate||'',c.approvalNo||currentReceiptDraftApprovals[r.id]||''];});
     if(!rows.length)throw new Error('현금영수증 발급대상이 없습니다.');
     const wb=XLSX.utils.book_new(),ws=XLSX.utils.aoa_to_sheet([['판매일','No.','총거래금액','공급가액','부가세액','원 적요','발급확인','실제 발급일','승인번호'],...rows]);
     ws['!cols']=[{wch:12},{wch:8},{wch:14},{wch:14},{wch:12},{wch:34},{wch:12},{wch:12},{wch:18}];XLSX.utils.book_append_sheet(wb,ws,'현금영수증 발급대상');XLSX.writeFile(wb,'현금영수증_발급대상_확인목록.xlsx');

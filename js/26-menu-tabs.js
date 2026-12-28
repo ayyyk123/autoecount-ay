@@ -17,6 +17,8 @@ function applySalesSubTab(sub,save=true){
   activeSalesSubTab=SALES_SUB_TABS.includes(sub)?sub:'daily';
   if(save){try{localStorage.setItem(SALES_SUB_TAB_KEY,activeSalesSubTab)}catch(e){}}
   applySalesTabVisibility();
+  /* 재고관리 보정(매출 수동 추가) 적요 → 판매 적요(r[16])·현금영수증 원 적요 연결을 다시 적용·표시 */
+  try{if(typeof invAdjRefreshSalesSummaryLink==='function')invAdjRefreshSalesSummaryLink();}catch(e){}
 }
 function applySalesTabVisibility(){
   const onSales=activeWorkTab==='sales';
