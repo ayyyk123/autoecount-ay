@@ -293,6 +293,19 @@
   .cancelMissing{display:inline-block;color:#991b1b;font-weight:800;background:#fee2e2;border-radius:7px;padding:3px 7px}.offsetPair{line-height:1.55}
   .ledgerAction{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
   .ledgerAction input{max-width:155px}
+  /* 반품 현금영수증 취소 확인 표: 안내문이 길어도 처리 버튼이 오른쪽으로 밀리지 않게 칸 너비를 고정하고, 3·6·7번째 칸의 긴 글만 줄바꿈한다. 화면이 좁을 때는 6번째 칸이 짜부라지지 않게 표 최소 너비만 지키고 패널 안에서 가로 스크롤한다. */
+  .generalActionPanel.cancelPanel table{table-layout:fixed;width:100%;min-width:1120px}
+  .generalActionPanel.cancelPanel th:nth-child(1),.generalActionPanel.cancelPanel td:nth-child(1){width:110px}
+  .generalActionPanel.cancelPanel th:nth-child(2),.generalActionPanel.cancelPanel td:nth-child(2){width:62px}
+  .generalActionPanel.cancelPanel th:nth-child(3),.generalActionPanel.cancelPanel td:nth-child(3){width:150px}
+  .generalActionPanel.cancelPanel th:nth-child(4),.generalActionPanel.cancelPanel td:nth-child(4){width:62px}
+  .generalActionPanel.cancelPanel th:nth-child(5),.generalActionPanel.cancelPanel td:nth-child(5){width:108px}
+  .generalActionPanel.cancelPanel th:nth-child(7),.generalActionPanel.cancelPanel td:nth-child(7){width:380px}
+  .generalActionPanel.cancelPanel td:nth-child(3),.generalActionPanel.cancelPanel td:nth-child(6),.generalActionPanel.cancelPanel td:nth-child(7){white-space:normal;word-break:keep-all;overflow-wrap:anywhere}
+  .generalActionPanel.cancelPanel .cancelHint{margin-top:4px;line-height:1.5}
+  .generalActionPanel.cancelPanel .ledgerAction{margin-top:6px}
+  .generalActionPanel.cancelPanel .ledgerAction .btn{padding:8px 11px;font-size:13px;line-height:1.25}
+  .generalActionPanel.cancelPanel .ledgerAction input{height:32px;padding:4px 7px;font-size:12px;max-width:150px}
   /* v4.72: 일반거래처 발급목록 상태/동작 한 줄 표시 (다른 버튼에는 영향 없음) */
   .generalIssueDay{overflow-x:auto}
   .generalIssueDay table{min-width:950px}
