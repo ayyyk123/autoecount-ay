@@ -311,7 +311,7 @@ function generalSettlementComponent(row){
   const signed=Number(row?.amount||0);
   return {row,original:Math.abs(signed),remain:Math.abs(signed),openingApplied:0,periodApplied:0};
 }
-function planGeneralCustomerPeriod(rows,openingState=null){
+function planGeneralCustomerPeriod(rows,openingState=null,issuedReceipts=null,cancelReservations=null){
   const sorted=(rows||[]).slice().sort(generalSettlementRowCmp);
   const positives=sorted.filter(r=>Number(r.amount||0)>0).map(generalSettlementComponent);
   const negatives=sorted.filter(r=>Number(r.amount||0)<0).map(generalSettlementComponent);
@@ -341,6 +341,23 @@ function planGeneralCustomerPeriod(rows,openingState=null){
 
   const posAvail=()=>positives.filter(x=>x.remain>0);
   const negAvail=()=>negatives.filter(x=>x.remain>0);
+  const receiptAvail=x=>Math.max(0,Number(x?.remaining||0)-Number((cancelReservations&&cancelReservations.get(x?.actionId))||0));
+
+  // 1-2) 반품 금액과 정확히 같은 금액의 발행완료 현금영수증이 있으면, 새 판매와 상계하기 전에
+  //      그 발행건을 먼저 취소한다. (예: 12/16 +68,000 발행 → 12/17 -68,000 반품은 68,000 발행건 취소)
+  //      발행완료 건은 이미 정산에서 빠져 있어 기간 상계로는 짝이 맞지 않기 때문이다.
+  const exactIssuedCancels=[];
+  if(Array.isArray(issuedReceipts)&&issuedReceipts.length){
+    for(const n of negAvail()){
+      if(n.remain<=0)continue;
+      const hit=issuedReceipts.find(x=>{const avail=receiptAvail(x);return avail>0&&Math.abs(avail-n.remain)<0.0001;});
+      if(!hit)continue;
+      const take=n.remain;
+      n.remain=0;
+      if(cancelReservations)cancelReservations.set(hit.actionId,Number(cancelReservations.get(hit.actionId)||0)+take);
+      exactIssuedCancels.push({kind:'cancel',row:n.row,amount:take,grossAmount:n.original,openingApplied:n.openingApplied,periodApplied:n.periodApplied,exactIssuedTargets:[{actionId:hit.actionId,approvalNo:hit.approvalNo,issueDate:hit.issueDate,amount:take}]});
+    }
+  }
 
   // 2) 기간 안에서는 날짜와 무관하게 같은 금액 판매/반품을 먼저 정확히 짝지어 상계한다.
   // 코코리치 예: 9/3 +11,500 / 9/7 -11,500 => 상계.
@@ -380,9 +397,53 @@ function planGeneralCustomerPeriod(rows,openingState=null){
   const issues=positives.filter(x=>x.remain>0).map(x=>({kind:'issue',row:x.row,amount:x.remain,grossAmount:x.original,openingApplied:x.openingApplied,periodApplied:x.periodApplied}));
   const cancels=negatives.filter(x=>x.remain>0).map(x=>({kind:'cancel',row:x.row,amount:x.remain,grossAmount:x.original,openingApplied:x.openingApplied,periodApplied:x.periodApplied}));
   const openingIssue=(opening&&openingBalance>0)?{kind:'openingIssue',opening,amount:openingBalance}:null;
-  return {openingOffsets,saleOffsets,issues,cancels,openingIssue,openingBalance,openingStart,startedNegative};
+  return {openingOffsets,saleOffsets,issues,cancels,exactIssuedCancels,openingIssue,openingBalance,openingStart,startedNegative};
 }
 function settlementGroupKey(a){return `${generalCustomerKey(a)}|${String(a?.cutoffDate||'')}`}
+
+// 완료·요청·이월로 확정된 정산은 다시 계산할 때도 절대 건드리지 않는다.
+const GENERAL_LOCKED_ACTION_STATUSES=['issued','cancelled','issue_requested','cancel_requested','carried'];
+function generalActionIsLocked(a){return GENERAL_LOCKED_ACTION_STATUSES.includes(String(a?.status||''))||a?.type==='legacyIssue'||a?.type==='returnCarry'}
+// 다시 계산할 미완료 초안: 아직 끝나지 않은 발급·취소 대기와 상계(offset·saleOffset).
+// 같은 거래행(entryIds)으로 이어진 초안 묶음(예: 부분상계 + 남은 금액 대기발급/취소)은 한 덩어리로 본다.
+// 그 덩어리에 완료된 발급/취소의 금액에 이미 반영된 행이 하나라도 있으면(pinned) 덩어리 전체를 그대로 둔다.
+function generalRebuildDraftActions(actions){
+  const list=actions||[],lockedEntryIds=new Set();
+  for(const a of list)if(generalActionIsLocked(a))for(const id of a.entryIds||[])lockedEntryIds.add(id);
+  const candidates=list.filter(a=>{
+    if(generalActionIsLocked(a))return false;
+    const type=String(a?.type||''),status=String(a?.status||'');
+    if(type==='issue'||type==='cancel')return status==='pending';
+    if(type==='offset'||type==='saleOffset')return status==='offset';
+    return false;
+  });
+  const byEntry=new Map();
+  candidates.forEach((a,i)=>{for(const id of a.entryIds||[]){if(!byEntry.has(id))byEntry.set(id,[]);byEntry.get(id).push(i);}});
+  const pinned=new Set(),stack=[];
+  candidates.forEach((a,i)=>{if((a.entryIds||[]).some(id=>lockedEntryIds.has(id))){pinned.add(i);stack.push(i);}});
+  while(stack.length){
+    const i=stack.pop();
+    for(const id of candidates[i].entryIds||[])for(const j of byEntry.get(id)||[])if(!pinned.has(j)){pinned.add(j);stack.push(j);}
+  }
+  return candidates.filter((a,i)=>!pinned.has(i));
+}
+function dropRebuildableGeneralDrafts(){
+  // 미완료 초안을 메모리에서 먼저 떼어낸다. Firestore 삭제는 새 계산 결과를 모두 저장한 뒤에 한다.
+  const removable=generalRebuildDraftActions(generalActions);
+  if(!removable.length)return [];
+  const removedIds=new Set(removable.map(a=>a.id));
+  generalActions=(generalActions||[]).filter(a=>!removedIds.has(a.id));
+  return removable;
+}
+async function deleteGeneralActionDocs(actions,keepIds){
+  const targets=(actions||[]).filter(a=>a?.id&&!(keepIds&&keepIds.has(a.id)));
+  for(let i=0;i<targets.length;i+=350){
+    const b=db.batch();
+    targets.slice(i,i+350).forEach(a=>b.delete(userCol('generalReceiptActions').doc(a.id)));
+    await b.commit();
+  }
+  return targets.length;
+}
 
 // v3.63: 정산 직전 거래처코드를 원본 거래처명→기준정보/수동규칙으로 다시 확정한다.
 // 과거 버전에서 잘못 붙은 sales-ticket 코드가 남아 있어도 동일 원본명이 유일하게
@@ -493,124 +554,145 @@ async function migratePendingSameDaySaleReturnOffsets(){
   await safeLogActivity('현금영수증','상계 자동보정',`기존 발급/취소 대기 ${pairs.length}쌍을 기간상계로 이동`,`같은 거래처·동일금액은 날짜가 달라도 발행대상 기간 안에서 상계`);
   return pairs.length;
 }
-async function clearPendingGeneralActionsForRebuild(){
-  // 이미 발급/취소 완료된 정산 묶음은 그 당시 상계결과까지 함께 잠근다.
-  // 아직 완료 건이 하나도 없는 묶음만 전부 지우고 다시 계산한다.
-  const lockedGroups=new Set((generalActions||[]).filter(a=>['issued','cancelled','issue_requested','cancel_requested'].includes(a.status)).map(settlementGroupKey));
-  const removable=(generalActions||[]).filter(a=>
-    (a.type==='issue'||a.type==='cancel'||a.type==='offset'||a.type==='saleOffset') &&
-    !lockedGroups.has(settlementGroupKey(a)) &&
-    (a.status==='pending'||a.status==='offset')
-  );
-  if(!removable.length)return 0;
-  for(let i=0;i<removable.length;i+=350){
-    const b=db.batch();
-    removable.slice(i,i+350).forEach(a=>b.delete(userCol('generalReceiptActions').doc(a.id)));
-    await b.commit();
-  }
-  const removedIds=new Set(removable.map(a=>a.id));
-  generalActions=(generalActions||[]).filter(a=>!removedIds.has(a.id));
-  return removable.length;
-}
 async function createGeneralSettlements(opts={}){
   assertGeneralSettlementEngine();
   const silent=!!opts.silent;
   const cutoff=dateInputToYmd($('generalCutoffDate').value)||dateInputToYmd(new Date().toISOString().slice(0,10));
   const canonicalized=await canonicalizeGeneralTransactionsForSettlement();
-  const replaced=await clearPendingGeneralActionsForRebuild();
-  const consumed=consumedGeneralIds();
-  const allRows=collectGeneralRows();
-  const saleRows=allRows
-    .filter(r=>!r.opening&&!consumed.has(r.id)&&String(r.date||'')<=cutoff&&Number(r.amount||0)!==0)
-    .sort(generalSettlementRowCmp);
-  const codeConflicts=generalSettlementConflictRows(saleRows);
-  if(codeConflicts.length){
-    const sample=codeConflicts.slice(0,5).map(x=>`${x.name}: ${x.codes.join(', ')}`).join('\n');
-    throw new Error(`같은 원본 거래처명에 서로 다른 거래처코드가 남아 있어 정산을 중단했습니다.\n${sample}\n규칙관리에서 해당 거래처를 하나의 코드로 확정한 뒤 다시 실행해 주세요.`);
-  }
-
-  // 거래처별로 "이월잔액 + 이번 발행대상 기간 전체 판매·반품"을 한 번에 계산한다.
-  const rowsByCust=new Map();
-  for(const r of saleRows){const k=generalCustomerKey(r);if(!rowsByCust.has(k))rowsByCust.set(k,[]);rowsByCust.get(k).push(r)}
-  const openingsByCust=new Map();
-  for(const o of generalOpenings||[]){
-    const basis=o.basisDate||generalStartDate;if(String(basis)>cutoff)continue;
-    let balance=openingResidualBase(o);
-    for(const a of (generalActions||[]))if(a.openingCarryId===o.id)balance+=Number(a.openingDeltaApplied||0);
-    if(balance!==0)openingsByCust.set(generalCustomerKey(o),{opening:o,balance});
-  }
-  const keys=new Set([...rowsByCust.keys(),...openingsByCust.keys()]);
-  const actionRows=[];
-  for(const key of keys){
-    const rows=(rowsByCust.get(key)||[]).slice().sort(generalSettlementRowCmp);
-    const openingState=openingsByCust.get(key)||null;
-    if(openingState){
-      const basis=String(openingState.opening?.basisDate||generalStartDate);
-      const before=rows.filter(r=>String(r.date||'')<basis);
-      const after=rows.filter(r=>String(r.date||'')>=basis);
-      if(before.length){const p=planGeneralCustomerPeriod(before,null);actionRows.push(...p.openingOffsets,...p.saleOffsets,...p.issues,...p.cancels);}
-      const p=planGeneralCustomerPeriod(after,openingState);actionRows.push(...p.openingOffsets,...p.saleOffsets,...p.issues,...p.cancels);
-      if(p.openingIssue){
-        const pseudo=allRows.find(r=>r.opening&&r.openingId===openingState.opening.id)||{id:'OPEN|'+openingState.opening.id+'|'+String(openingState.opening.version||openingState.opening.updatedAtMs||basis),cust:openingState.opening.cust,custCode:openingState.opening.custCode||'',date:basis,no:0,opening:true,openingId:openingState.opening.id,openingCurrentAmount:Number(openingState.opening.amount||0)};
-        actionRows.push({...p.openingIssue,row:{...pseudo,amount:p.openingIssue.amount}});
-      }
-    }else{
-      const p=planGeneralCustomerPeriod(rows,null);actionRows.push(...p.saleOffsets,...p.issues,...p.cancels);
+  const previousActions=(generalActions||[]).slice();
+  let settled=false; // 저장까지 끝났으면 오류가 나도 메모리를 되돌리지 않는다
+  try{
+    // 완료/요청/이월된 정산은 그대로 두고, 아직 끝나지 않은 초안(대기 발급·취소 + 상계)만
+    // 지금 내역 기준으로 다시 계산한다. 완료된 건이 한 묶음에 있어도 그 묶음의 초안까지 다시 계산한다.
+    // (예전에는 완료된 건이 있는 묶음의 초안을 잠가 두어서, 다시 만들 때마다 옛 대기 취소가 남은 채
+    //  새 대기 취소가 뒤에 덧붙었다.)
+    const staleDrafts=dropRebuildableGeneralDrafts();
+    const staleDraftIds=new Set(staleDrafts.map(a=>a.id));
+    const replaced=staleDrafts.length;
+    const consumed=consumedGeneralIds();
+    const allRows=collectGeneralRows();
+    const saleRows=allRows
+      .filter(r=>!r.opening&&!consumed.has(r.id)&&String(r.date||'')<=cutoff&&Number(r.amount||0)!==0)
+      .sort(generalSettlementRowCmp);
+    const codeConflicts=generalSettlementConflictRows(saleRows);
+    if(codeConflicts.length){
+      const sample=codeConflicts.slice(0,5).map(x=>`${x.name}: ${x.codes.join(', ')}`).join('\n');
+      throw new Error(`같은 원본 거래처명에 서로 다른 거래처코드가 남아 있어 정산을 중단했습니다.\n${sample}\n규칙관리에서 해당 거래처를 하나의 코드로 확정한 뒤 다시 실행해 주세요.`);
     }
-  }
 
-  if(!actionRows.length){
+    // 거래처별로 "이월잔액 + 이번 발행대상 기간 전체 판매·반품"을 한 번에 계산한다.
+    const rowsByCust=new Map();
+    for(const r of saleRows){const k=generalCustomerKey(r);if(!rowsByCust.has(k))rowsByCust.set(k,[]);rowsByCust.get(k).push(r)}
+    const openingsByCust=new Map();
+    for(const o of generalOpenings||[]){
+      const basis=o.basisDate||generalStartDate;if(String(basis)>cutoff)continue;
+      let balance=openingResidualBase(o);
+      for(const a of (generalActions||[]))if(a.openingCarryId===o.id)balance+=Number(a.openingDeltaApplied||0);
+      if(balance!==0)openingsByCust.set(generalCustomerKey(o),{opening:o,balance});
+    }
+    // 반품과 정확히 같은 금액의 발행완료 현금영수증은 기간 상계보다 먼저 그 발행건을 취소 대상으로 잡는다.
+    // 추천 순서는 기존과 같이 발행일 최신 → 생성시점 최신(같은 금액이 여러 건이면 최신 발행건부터).
+    const issuedByKey=new Map();
+    for(const a of generalActions||[]){
+      if(!((a.type==='issue'||a.type==='legacyIssue')&&a.status==='issued'&&a.approvalNo))continue;
+      const remaining=remainingForApproval(a);if(remaining<=0)continue;
+      const k=generalCustomerKey(a);if(!issuedByKey.has(k))issuedByKey.set(k,[]);
+      issuedByKey.get(k).push({actionId:a.id,approvalNo:a.approvalNo,issueDate:a.issueDate||'',createdAtMs:Number(a.createdAtMs||0),remaining});
+    }
+    for(const list of issuedByKey.values())list.sort((a,b)=>String(b.issueDate||'').localeCompare(String(a.issueDate||''))||b.createdAtMs-a.createdAtMs);
+    const cancelReservations=new Map();
+    const keys=new Set([...rowsByCust.keys(),...openingsByCust.keys()]);
+    const actionRows=[];
+    for(const key of keys){
+      const rows=(rowsByCust.get(key)||[]).slice().sort(generalSettlementRowCmp);
+      const openingState=openingsByCust.get(key)||null;
+      const issued=issuedByKey.get(key)||null;
+      if(openingState){
+        const basis=String(openingState.opening?.basisDate||generalStartDate);
+        const before=rows.filter(r=>String(r.date||'')<basis);
+        const after=rows.filter(r=>String(r.date||'')>=basis);
+        if(before.length){const p=planGeneralCustomerPeriod(before,null,issued,cancelReservations);actionRows.push(...p.exactIssuedCancels,...p.openingOffsets,...p.saleOffsets,...p.issues,...p.cancels);}
+        const p=planGeneralCustomerPeriod(after,openingState,issued,cancelReservations);actionRows.push(...p.exactIssuedCancels,...p.openingOffsets,...p.saleOffsets,...p.issues,...p.cancels);
+        if(p.openingIssue){
+          const pseudo=allRows.find(r=>r.opening&&r.openingId===openingState.opening.id)||{id:'OPEN|'+openingState.opening.id+'|'+String(openingState.opening.version||openingState.opening.updatedAtMs||basis),cust:openingState.opening.cust,custCode:openingState.opening.custCode||'',date:basis,no:0,opening:true,openingId:openingState.opening.id,openingCurrentAmount:Number(openingState.opening.amount||0)};
+          actionRows.push({...p.openingIssue,row:{...pseudo,amount:p.openingIssue.amount}});
+        }
+      }else{
+        const p=planGeneralCustomerPeriod(rows,null,issued,cancelReservations);actionRows.push(...p.exactIssuedCancels,...p.saleOffsets,...p.issues,...p.cancels);
+      }
+    }
+
+    if(!actionRows.length){
+      // 다시 계산해도 만들 게 없으면 옛 초안만 정리한다(완료된 건은 그대로).
+      await deleteGeneralActionDocs(staleDrafts);
+      await loadGeneralLedgerData();
+      settled=true;
+      if(silent)return {created:0,replaced,issue:0,cancel:0,offset:0,saleOffset:0};
+      throw new Error('발급대상으로 만들 미처리 거래가 없습니다. 이월잔액과 이번 발행대상 기간 판매·반품을 합산한 결과 추가 처리할 금액이 없습니다.');
+    }
+
+    let created=0,issueCount=0,cancelCount=0,offsetCount=0,saleOffsetCount=0;
+    const createdIds=new Set();
+    // 새 계산 결과를 먼저 저장하고, 다시 만들어지지 않은 옛 초안 문서는 그 뒤에 지운다.
+    // (저장이 중간에 실패해도 옛 대기 문서가 먼저 사라지지 않게)
+    const putAction=(batch,id,data)=>{
+      const ref=userCol('generalReceiptActions').doc(id),payload={...data,updatedAt:firebase.firestore.FieldValue.serverTimestamp()};
+      // 예전 대기 문서를 같은 자리에서 다시 계산한 경우, merge로 덮으면 지난 부분매칭(cancelImportMatches) 같은
+      // 옛 흔적이 남으므로 새 문서로 통째로 덮어쓴다.
+      if(staleDraftIds.has(id))batch.set(ref,payload);else batch.set(ref,payload,{merge:true});
+      createdIds.add(id);
+    };
+    for(let i=0;i<actionRows.length;i+=300){
+      const b=db.batch();
+      for(const item of actionRows.slice(i,i+300)){
+        if(item.kind==='saleOffset'){
+          const pos=item.positive,neg=item.negative,amount=Math.abs(Number(item.amount||0));
+          const id='GA_NET_'+simpleHash(String(pos.id)+'|'+String(neg.id)+'|'+String(amount)+'|'+String(item.segment||0)+'|'+String(cutoff));
+          const data={type:'saleOffset',status:'offset',cust:pos.cust,custCode:pos.custCode||neg.custCode||'',custCodeSource:pos.custCodeSource||neg.custCodeSource||'',entryIds:[pos.id,neg.id],amount,netAmount:0,createdAtMs:Date.now(),cutoffDate:cutoff,saleDate:pos.date||neg.date||'',saleNo:Number(pos.no||0),positiveEntryId:pos.id,negativeEntryId:neg.id,positiveNo:Number(pos.no||0),negativeNo:Number(neg.no||0),positiveDate:pos.date||'',negativeDate:neg.date||'',sourceJobId:pos.sourceJobId||neg.sourceJobId||'',periodMode:item.periodMode||'partial'};
+          putAction(b,id,data);
+          created++;saleOffsetCount++;continue;
+        }
+        if(item.kind==='openingOffset'){
+          const r=item.row,delta=Number(item.openingDeltaApplied||0),before=Number(item.openingBalanceBefore||0),after=Number(item.openingBalanceAfter||0),amount=Math.abs(Number(item.amount||0));
+          const id='GA_OPEN_'+simpleHash(String(item.opening?.id||'')+'|'+String(r.id)+'|'+String(amount)+'|'+String(delta)+'|'+String(cutoff));
+          const data={type:'offset',status:'offset',cust:r.cust,custCode:r.custCode||item.opening?.custCode||'',custCodeSource:r.custCodeSource||item.opening?.custCodeSource||'',entryIds:[r.id],amount,netAmount:Number(r.amount||0),originalAmount:Number(r.amount||0),createdAtMs:Date.now(),cutoffDate:cutoff,saleDate:r.date||'',saleNo:Number(r.no||0),sourceJobId:r.sourceJobId||'',openingCarryId:item.opening?.id||'',openingDeltaApplied:delta,openingBalanceBefore:before,openingBalanceAfter:after};
+          putAction(b,id,data);
+          created++;offsetCount++;continue;
+        }
+        if(item.kind==='openingIssue'){
+          const r=item.row,amount=Math.abs(Number(item.amount||0)),info=issueInfoForCustomer(r.cust,'','',r.custCode||'');
+          const id='GA_OPENISSUE_'+simpleHash(String(r.openingId||r.id)+'|'+String(cutoff)+'|'+String(amount));
+          const data={type:'issue',status:'pending',cust:r.cust,custCode:r.custCode||'',custCodeSource:r.custCodeSource||'',entryIds:[r.id],amount,netAmount:amount,createdAtMs:Date.now(),cutoffDate:cutoff,saleDate:r.date||'',saleNo:0,sourceJobId:'',opening:true,openingId:r.openingId||'',openingCurrentAmount:Number(r.openingCurrentAmount||amount),issueMethod:info.issueMethod,issueNumber:info.issueNumber};
+          putAction(b,id,data);created++;issueCount++;continue;
+        }
+        const r=item.row,amount=Math.abs(Number(item.amount||0)),gross=Math.abs(Number(item.grossAmount||r.amount||0));
+        const id='GA_TX_'+simpleHash(String(r.id));
+        if(item.kind==='issue'){
+          const info=issueInfoForCustomer(r.cust,'','',r.custCode||'');
+          const data={type:'issue',status:'pending',cust:r.cust,custCode:r.custCode||'',custCodeSource:r.custCodeSource||'',entryIds:[r.id],amount,netAmount:amount,grossAmount:gross,periodOffsetApplied:Number(item.periodApplied||0),openingOffsetApplied:Number(item.openingApplied||0),createdAtMs:Date.now(),cutoffDate:cutoff,saleDate:r.date||'',saleNo:Number(r.no||0),sourceJobId:r.sourceJobId||'',issueMethod:info.issueMethod,issueNumber:info.issueNumber};
+          putAction(b,id,data);created++;issueCount++;continue;
+        }
+        if(item.kind==='cancel'){
+          const rec=item.exactIssuedTargets?{targets:item.exactIssuedTargets,shortfall:0}:recommendCancelTargetsReserved(r.cust,amount,cancelReservations,r.custCode||'');
+          const data={type:'cancel',status:'pending',cust:r.cust,custCode:r.custCode||'',custCodeSource:r.custCodeSource||'',entryIds:[r.id],amount,netAmount:-amount,grossAmount:gross,periodOffsetApplied:Number(item.periodApplied||0),openingOffsetApplied:Number(item.openingApplied||0),createdAtMs:Date.now(),cutoffDate:cutoff,saleDate:r.date||'',saleNo:Number(r.no||0),sourceJobId:r.sourceJobId||'',targets:rec.targets,shortfall:rec.shortfall,originalShortfall:rec.shortfall};
+          putAction(b,id,data);created++;cancelCount++;continue;
+        }
+      }
+      await b.commit();
+    }
+    await deleteGeneralActionDocs(staleDrafts,createdIds);
+    settled=true;
     await loadGeneralLedgerData();
-    if(silent)return {created:0,replaced,issue:0,cancel:0,offset:0,saleOffset:0};
-    throw new Error('발급대상으로 만들 미처리 거래가 없습니다. 이월잔액과 이번 발행대상 기간 판매·반품을 합산한 결과 추가 처리할 금액이 없습니다.');
-  }
-
-  let created=0,issueCount=0,cancelCount=0,offsetCount=0,saleOffsetCount=0;
-  const cancelReservations=new Map();
-  for(let i=0;i<actionRows.length;i+=300){
-    const b=db.batch();
-    for(const item of actionRows.slice(i,i+300)){
-      if(item.kind==='saleOffset'){
-        const pos=item.positive,neg=item.negative,amount=Math.abs(Number(item.amount||0));
-        const id='GA_NET_'+simpleHash(String(pos.id)+'|'+String(neg.id)+'|'+String(amount)+'|'+String(item.segment||0)+'|'+String(cutoff));
-        const data={type:'saleOffset',status:'offset',cust:pos.cust,custCode:pos.custCode||neg.custCode||'',custCodeSource:pos.custCodeSource||neg.custCodeSource||'',entryIds:[pos.id,neg.id],amount,netAmount:0,createdAtMs:Date.now(),cutoffDate:cutoff,saleDate:pos.date||neg.date||'',saleNo:Number(pos.no||0),positiveEntryId:pos.id,negativeEntryId:neg.id,positiveNo:Number(pos.no||0),negativeNo:Number(neg.no||0),positiveDate:pos.date||'',negativeDate:neg.date||'',sourceJobId:pos.sourceJobId||neg.sourceJobId||'',periodMode:item.periodMode||'partial'};
-        b.set(userCol('generalReceiptActions').doc(id),{...data,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
-        created++;saleOffsetCount++;continue;
-      }
-      if(item.kind==='openingOffset'){
-        const r=item.row,delta=Number(item.openingDeltaApplied||0),before=Number(item.openingBalanceBefore||0),after=Number(item.openingBalanceAfter||0),amount=Math.abs(Number(item.amount||0));
-        const id='GA_OPEN_'+simpleHash(String(item.opening?.id||'')+'|'+String(r.id)+'|'+String(amount)+'|'+String(delta)+'|'+String(cutoff));
-        const data={type:'offset',status:'offset',cust:r.cust,custCode:r.custCode||item.opening?.custCode||'',custCodeSource:r.custCodeSource||item.opening?.custCodeSource||'',entryIds:[r.id],amount,netAmount:Number(r.amount||0),originalAmount:Number(r.amount||0),createdAtMs:Date.now(),cutoffDate:cutoff,saleDate:r.date||'',saleNo:Number(r.no||0),sourceJobId:r.sourceJobId||'',openingCarryId:item.opening?.id||'',openingDeltaApplied:delta,openingBalanceBefore:before,openingBalanceAfter:after};
-        b.set(userCol('generalReceiptActions').doc(id),{...data,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
-        created++;offsetCount++;continue;
-      }
-      if(item.kind==='openingIssue'){
-        const r=item.row,amount=Math.abs(Number(item.amount||0)),info=issueInfoForCustomer(r.cust,'','',r.custCode||'');
-        const id='GA_OPENISSUE_'+simpleHash(String(r.openingId||r.id)+'|'+String(cutoff)+'|'+String(amount));
-        const data={type:'issue',status:'pending',cust:r.cust,custCode:r.custCode||'',custCodeSource:r.custCodeSource||'',entryIds:[r.id],amount,netAmount:amount,createdAtMs:Date.now(),cutoffDate:cutoff,saleDate:r.date||'',saleNo:0,sourceJobId:'',opening:true,openingId:r.openingId||'',openingCurrentAmount:Number(r.openingCurrentAmount||amount),issueMethod:info.issueMethod,issueNumber:info.issueNumber};
-        b.set(userCol('generalReceiptActions').doc(id),{...data,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});created++;issueCount++;continue;
-      }
-      const r=item.row,amount=Math.abs(Number(item.amount||0)),gross=Math.abs(Number(item.grossAmount||r.amount||0));
-      const id='GA_TX_'+simpleHash(String(r.id));
-      if(item.kind==='issue'){
-        const info=issueInfoForCustomer(r.cust,'','',r.custCode||'');
-        const data={type:'issue',status:'pending',cust:r.cust,custCode:r.custCode||'',custCodeSource:r.custCodeSource||'',entryIds:[r.id],amount,netAmount:amount,grossAmount:gross,periodOffsetApplied:Number(item.periodApplied||0),openingOffsetApplied:Number(item.openingApplied||0),createdAtMs:Date.now(),cutoffDate:cutoff,saleDate:r.date||'',saleNo:Number(r.no||0),sourceJobId:r.sourceJobId||'',issueMethod:info.issueMethod,issueNumber:info.issueNumber};
-        b.set(userCol('generalReceiptActions').doc(id),{...data,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});created++;issueCount++;continue;
-      }
-      if(item.kind==='cancel'){
-        const rec=recommendCancelTargetsReserved(r.cust,amount,cancelReservations,r.custCode||'');
-        const data={type:'cancel',status:'pending',cust:r.cust,custCode:r.custCode||'',custCodeSource:r.custCodeSource||'',entryIds:[r.id],amount,netAmount:-amount,grossAmount:gross,periodOffsetApplied:Number(item.periodApplied||0),openingOffsetApplied:Number(item.openingApplied||0),createdAtMs:Date.now(),cutoffDate:cutoff,saleDate:r.date||'',saleNo:Number(r.no||0),sourceJobId:r.sourceJobId||'',targets:rec.targets,shortfall:rec.shortfall,originalShortfall:rec.shortfall};
-        b.set(userCol('generalReceiptActions').doc(id),{...data,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});created++;cancelCount++;continue;
-      }
+    if(!silent){
+      const logParts=[];if(issueCount)logParts.push(`발급 ${issueCount}건`);if(cancelCount)logParts.push(`취소확인 ${cancelCount}건`);if(offsetCount)logParts.push(`이월상계 ${offsetCount}건`);if(saleOffsetCount)logParts.push(`기간상계 ${saleOffsetCount}건`);
+      await safeLogActivity('현금영수증','발급대상 기간합산 계산',logParts.join(' · ')||'처리대상 없음',`정산 기준일 ${ymdToInput(cutoff)} · 이월잔액+미처리 판매·반품 합산${canonicalized?` · 거래처코드 ${canonicalized}건 재확정`:''}${replaced?` · 기존 미완료/상계 ${replaced}건 재계산`:''}`);
+      const parts=[];if(issueCount)parts.push(`발급 ${issueCount}건`);if(cancelCount)parts.push(`취소 ${cancelCount}건`);if(offsetCount)parts.push(`이월상계 ${offsetCount}건`);if(saleOffsetCount)parts.push(`기간상계 ${saleOffsetCount}건`);
+      alert(`${created}건을 다시 계산했습니다. (${parts.join(' · ')||'처리대상 없음'})\n같은 거래처는 날짜가 달라도 이번 발행대상 기간 전체와 이월잔액을 합산해 계산했습니다.${canonicalized?`\n거래처코드 ${canonicalized}건을 최신 기준으로 다시 확정했습니다.`:''}${replaced?`\n기존 미완료/상계 ${replaced}건은 현재 기준으로 다시 계산했습니다.`:''}`);
     }
-    await b.commit();
+    return {created,replaced,canonicalized,issue:issueCount,cancel:cancelCount,offset:offsetCount,saleOffset:saleOffsetCount};
+  }catch(e){
+    // 저장 전에 멈췄으면 화면 메모리만 원래 상태로 되돌린다.
+    if(!settled)generalActions=previousActions;
+    throw e;
   }
-  await loadGeneralLedgerData();
-  if(!silent){
-    const logParts=[];if(issueCount)logParts.push(`발급 ${issueCount}건`);if(cancelCount)logParts.push(`취소확인 ${cancelCount}건`);if(offsetCount)logParts.push(`이월상계 ${offsetCount}건`);if(saleOffsetCount)logParts.push(`기간상계 ${saleOffsetCount}건`);
-    await safeLogActivity('현금영수증','발급대상 기간합산 계산',logParts.join(' · ')||'처리대상 없음',`정산 기준일 ${ymdToInput(cutoff)} · 이월잔액+미처리 판매·반품 합산${canonicalized?` · 거래처코드 ${canonicalized}건 재확정`:''}${replaced?` · 기존 미완료/상계 ${replaced}건 재계산`:''}`);
-    const parts=[];if(issueCount)parts.push(`발급 ${issueCount}건`);if(cancelCount)parts.push(`취소 ${cancelCount}건`);if(offsetCount)parts.push(`이월상계 ${offsetCount}건`);if(saleOffsetCount)parts.push(`기간상계 ${saleOffsetCount}건`);
-    alert(`${created}건을 다시 계산했습니다. (${parts.join(' · ')||'처리대상 없음'})\n같은 거래처는 날짜가 달라도 이번 발행대상 기간 전체와 이월잔액을 합산해 계산했습니다.${canonicalized?`\n거래처코드 ${canonicalized}건을 최신 기준으로 다시 확정했습니다.`:''}${replaced?`\n기존 미완료/상계 ${replaced}건은 현재 기준으로 다시 계산했습니다.`:''}`);
-  }
-  return {created,replaced,canonicalized,issue:issueCount,cancel:cancelCount,offset:offsetCount,saleOffset:saleOffsetCount};
 }
