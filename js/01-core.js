@@ -287,7 +287,37 @@ const $=id=>document.getElementById(id);
 function norm(v){return (v==null?'':String(v)).trim().replace(/\s+/g,' ')}
 function num(v){if(v==null||v==='')return 0; const n=Number(String(v).replace(/,/g,'')); return Number.isFinite(n)?n:0}
 function ymd(v){let s=String(v??'').trim(); if(/^\d{8}$/.test(s))return s; const m=s.match(/(20\d{2})\D?(\d{2})\D?(\d{2})/); return m?m[1]+m[2]+m[3]:''}
-function dateFromFilename(name){let m=name.match(/(20\d{2})[-_. ]?(\d{2})[-_. ]?(\d{2})/); if(m)return m[1]+m[2]+m[3]; m=name.match(/(?:^|\D)(\d{2})(\d{2})(?:\D|$)/); return m?String(new Date().getFullYear())+m[1]+m[2]:''}
+// 파일명에서 날짜(YYYYMMDD)를 읽는다. refDate는 4자리(MMDD) 파일명의 연도를 판단하는 기준일(기본: 오늘).
+// · 8자리 YYYYMMDD(구분자 - _ . 공백 허용): 20261228 매장.xlsx, 2026-12-30 창고.xlsx → 20261228, 20261230
+// · 6자리 YYMMDD: 261228 매장.xlsx → 20261228
+// · 4자리 MMDD: 1228 매장.xlsx → 기준일 연도. 기준일보다 7일 넘게 미래면 작년(연말·연초 업로드 연도 보정)
+// · 기간 파일명(261228-261230 매장상세.xlsx 등)과 달력에 없는 날짜(9999, 1340)는 ''.
+function dateFromFilename(name,refDate){
+  const s=String(name==null?'':name);
+  const pad2=n=>String(n).padStart(2,'0');
+  const validYmd=(y,m,d)=>{y=Number(y);m=Number(m);d=Number(d);if(!(y>=1900&&y<=2999&&m>=1&&m<=12&&d>=1&&d<=31))return '';const dt=new Date(Date.UTC(y,m-1,d));return dt.getUTCFullYear()===y&&dt.getUTCMonth()===m-1&&dt.getUTCDate()===d?String(y)+pad2(m)+pad2(d):'';};
+  const mdOk=(m,d)=>{m=Number(m);d=Number(d);return m>=1&&m<=12&&d>=1&&d<=new Date(Date.UTC(2000,m,0)).getUTCDate();};
+  // 261228-261230 매장상세.xlsx, 1228-1230 창고상세.xlsx 같은 기간 파일명은 한 날짜의 파일이 아니므로 날짜로 보지 않는다.
+  const rng=s.match(/(?:^|\D)(\d{4}|\d{6}|\d{8})\s*[-~]\s*(\d{4}|\d{6}|\d{8})(?:\D|$)/);
+  if(rng&&rng[1].length===rng[2].length){
+    const okEnd=t=>t.length===8?!!validYmd(t.slice(0,4),t.slice(4,6),t.slice(6,8)):t.length===6?mdOk(t.slice(2,4),t.slice(4,6)):mdOk(t.slice(0,2),t.slice(2,4));
+    if(okEnd(rng[1])&&okEnd(rng[2]))return '';
+  }
+  let m=s.match(/(?:^|\D)(20\d{2})[-_. ]?(\d{2})[-_. ]?(\d{2})(?!\d)/);
+  if(m){const v=validYmd(m[1],m[2],m[3]);if(v)return v;}
+  m=s.match(/(?:^|\D)(\d{2})(\d{2})(\d{2})(?!\d)/);
+  if(m){const v=validYmd(2000+Number(m[1]),m[2],m[3]);if(v)return v;}
+  m=s.match(/(?:^|\D)(\d{2})(\d{2})(?!\d)/);
+  if(m){
+    const ref=(refDate instanceof Date&&!isNaN(refDate.getTime()))?refDate:new Date();
+    const y=ref.getFullYear(),mm=Number(m[1]),dd=Number(m[2]);
+    if(!validYmd(y,mm,dd))return '';
+    const cand=new Date(y,mm-1,dd),today=new Date(y,ref.getMonth(),ref.getDate());
+    const daysAhead=Math.round((cand-today)/86400000);
+    return String(daysAhead>7?y-1:y)+pad2(mm)+pad2(dd);
+  }
+  return '';
+}
 function roundAway(n){return n>=0?Math.floor(n+0.5):Math.ceil(n-0.5)}
 function roundUnitIncluded(n){return roundAway(n/1.1)}
 function keyTicket(loc,date,no,cust){return [loc,date,String(no),norm(cust)].join('|')}
