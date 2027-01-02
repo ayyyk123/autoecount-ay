@@ -179,34 +179,79 @@ function generalIssuedAmount(a){
   if(a?.type==='issue'&&a?.status==='issued'&&Number.isFinite(actual)&&actual>0)return Math.abs(actual);
   return Math.abs(Number(a?.amount||0));
 }
+// 적요 반영목록(v4.63에서 도입): 발급완료·취소완료되어 적요가 생긴 거래를 처리일(발급일/취소일)별로 묶는다.
+// 화면 날짜 드롭다운의 건수와 엑셀 행이 같은 이 함수 하나를 쓰므로 둘이 어긋나지 않는다.
+function generalMemoRowsByDate(){
+  const allRows=collectGeneralRows(),rowById=new Map(allRows.map(r=>[r.id,r])),byDate=new Map();
+  // generalActionEntries(a)와 같은 순서(판매일 → 장끼 No.)로 해당 장끼 행만 꺼낸다. 전체 행은 한 번만 모은다.
+  const entriesFor=a=>(a?.entryIds||[]).map(id=>rowById.get(id)).filter(Boolean).sort((x,y)=>String(x.date||'').localeCompare(String(y.date||''))||Number(x.no||0)-Number(y.no||0));
+  for(const a of (generalActions||[])){
+    const memo=generalActionMemoText(a);
+    if(memo==='-')continue;
+    const processDate=ymd(a.type==='issue'?a.issueDate:a.cancelDate);
+    if(!processDate)continue;
+    if(!byDate.has(processDate))byDate.set(processDate,[]);
+    const bucket=byDate.get(processDate);
+    for(const r of entriesFor(a)){
+      if(r.opening)continue;
+      const actualProcessAmount=a.type==='issue'?generalIssuedAmount(a):Math.abs(Number(a.amount||0));
+      bucket.push([r.date||'',Number(r.no||0),a.cust||'',actualProcessAmount,a.type==='issue'?(issueInfoForAction(a).issueMethod==='mobile'?'휴대폰발급':'자진발급'):'자진발급취소',processDate,memo,r.sourceJobId||'']);
+    }
+  }
+  return byDate;
+}
+function generalMemoRowsForDates(dates){
+  const byDate=generalMemoRowsByDate(),dateSet=new Set((dates||[]).map(ymd).filter(Boolean)),rows=[];
+  for(const d of [...dateSet].sort())rows.push(...(byDate.get(d)||[]));
+  rows.sort((x,y)=>String(x[5]||'').localeCompare(String(y[5]||''))||String(x[0]||'').localeCompare(String(y[0]||''))||Number(x[1]||0)-Number(y[1]||0));
+  return rows;
+}
+function generalMemoDateLabel(d){return ymdToInput(ymd(d))||String(d||'')}
+// 날짜 드롭다운: 완료된 적요 건이 있는 처리일을 최신순으로 보여주고, 홈택스 파일을 방금 불러왔으면 ‘이번 불러오기’를 맨 위에 둔다.
+// 새로고침이나 판매건별 발급대상 생성 뒤에도 화면의 generalActions에서 다시 계산하므로 날짜가 사라지지 않는다.
+function renderGeneralMemoDateSelect(preferred){
+  const sel=$('generalMemoDateSelect');if(!sel)return;
+  const prev=preferred===undefined?String(sel.value||''):String(preferred||'');
+  const byDate=generalMemoRowsByDate();
+  const dates=[...byDate.keys()].filter(d=>(byDate.get(d)||[]).length).sort((a,b)=>b.localeCompare(a));
+  const importDates=[...new Set((hometaxLastImportStats?.dates||[]).map(ymd).filter(Boolean))].sort();
+  const importCount=importDates.reduce((sum,d)=>sum+((byDate.get(d)||[]).length),0);
+  const opts=[];
+  if(importCount>0){
+    const summaryDates=importDates.filter(d=>(byDate.get(d)||[]).length);
+    // 날짜가 4개를 넘으면 드롭다운이 너무 길어지지 않게 처음~마지막으로 줄여 쓴다.
+    const summary=summaryDates.length<=4?summaryDates.map(generalMemoDateLabel).join(', '):`${generalMemoDateLabel(summaryDates[0])} ~ ${generalMemoDateLabel(summaryDates[summaryDates.length-1])}`;
+    opts.push(`<option value="__last_import__">이번 불러오기 (${summary}, ${importCount.toLocaleString('ko-KR')}건)</option>`);
+  }
+  for(const d of dates)opts.push(`<option value="${d}">${generalMemoDateLabel(d)} (${byDate.get(d).length.toLocaleString('ko-KR')}건)</option>`);
+  if(!opts.length)opts.push('<option value="">적요 반영 가능한 날짜 없음</option>');
+  sel.innerHTML=opts.join('');
+  const values=[...sel.options].map(o=>o.value).filter(Boolean);
+  sel.disabled=!values.length;
+  if(prev&&values.includes(prev))sel.value=prev;
+  else if(values.includes('__last_import__'))sel.value='__last_import__';
+  else sel.value=values[0]||'';
+}
 function downloadGeneralMemoChecklist(){
   try{
-    // v4.63: 전체 누적 이력이 아니라, 가장 최근에 불러온 홈택스 발급결과 엑셀에
-    // 실제로 들어 있던 처리일(발급일/취소일)만 적요 반영목록으로 내려받는다.
+    // 드롭다운에서 고른 날짜(또는 ‘이번 불러오기’=방금 불러온 홈택스 파일의 처리일)의 적요 반영목록을 내려받는다.
+    const sel=$('generalMemoDateSelect')?.value||'';
     const importDates=[...new Set((hometaxLastImportStats?.dates||[]).map(ymd).filter(Boolean))].sort();
-    if(!importDates.length)throw new Error('먼저 홈택스 발급결과 엑셀을 불러와 주세요. 이번에 불러온 파일의 날짜만 적요 엑셀로 받을 수 있습니다.');
-    const dateSet=new Set(importDates),rows=[];
-    for(const a of (generalActions||[])){
-      const memo=generalActionMemoText(a);
-      if(memo==='-')continue;
-      const processDate=ymd(a.type==='issue'?a.issueDate:a.cancelDate);
-      if(!processDate||!dateSet.has(processDate))continue;
-      for(const r of generalActionEntries(a)){
-        if(r.opening)continue;
-        const actualProcessAmount=a.type==='issue'?generalIssuedAmount(a):Math.abs(Number(a.amount||0));
-        rows.push([r.date||'',Number(r.no||0),a.cust||'',actualProcessAmount,a.type==='issue'?(issueInfoForAction(a).issueMethod==='mobile'?'휴대폰발급':'자진발급'):'자진발급취소',processDate,memo,r.sourceJobId||'']);
-      }
-    }
-    if(!rows.length)throw new Error(`이번 홈택스 파일 날짜(${importDates.map(formatDisplayDate).join(', ')})에 발급/취소 완료되어 적요를 반영할 거래가 없습니다.`);
-    rows.sort((x,y)=>String(x[5]||'').localeCompare(String(y[5]||''))||String(x[0]||'').localeCompare(String(y[0]||''))||Number(x[1]||0)-Number(y[1]||0));
+    let targetDates=[];
+    if(sel==='__last_import__')targetDates=importDates;
+    else if(/^\d{8}$/.test(sel))targetDates=[sel];
+    else targetDates=importDates; // 드롭다운이 없거나 비어 있으면 예전처럼 이번 불러오기 날짜로 시도한다.
+    if(!targetDates.length)throw new Error('다운로드할 적요 반영 날짜가 없습니다. 홈택스 발급결과 엑셀을 불러와 발급완료·취소완료된 건이 생기면, 드롭다운에서 날짜를 골라 적요 반영목록을 내려받을 수 있습니다.');
+    const rows=generalMemoRowsForDates(targetDates);
+    if(!rows.length)throw new Error(`${targetDates.map(generalMemoDateLabel).join(', ')} 날짜에 발급/취소 완료되어 적요를 반영할 거래가 없습니다.${sel==='__last_import__'?' 드롭다운에서 다른 날짜를 골라 보세요.':''}`);
     const wb=XLSX.utils.book_new();
     const ws=XLSX.utils.aoa_to_sheet([['판매일','No.','거래처','실제 처리금액','처리구분','처리일','반영할 적요','원본작업ID'],...rows]);
     ws['!cols']=[{wch:12},{wch:10},{wch:24},{wch:14},{wch:16},{wch:12},{wch:28},{wch:22}];
     if(rows.length)ws['!autofilter']={ref:`A1:H${rows.length+1}`};
     XLSX.utils.book_append_sheet(wb,ws,'적요반영목록');
-    const dateLabel=importDates.length<=4?importDates.join('_'):`${importDates[0]}-${importDates[importDates.length-1]}`;
+    const dateLabel=targetDates.length<=4?targetDates.join('_'):`${targetDates[0]}-${targetDates[targetDates.length-1]}`;
     XLSX.writeFile(wb,`일반거래처_자진발급_적요반영목록_${dateLabel}.xlsx`,{bookType:'xlsx'});
-  }catch(e){showError(e)}
+  }catch(e){if(typeof showError==='function')showError(e);alert(e.message||e)}
 }
 
 function downloadGeneralIssueListExcel(){
@@ -313,6 +358,7 @@ function toggleGeneralUnprocessedDetails(){
 }
 function renderGeneralLedger(){
   const box=$('generalLedgerTable'),sum=$('generalLedgerSummary'),opening=$('openingList'),profiles=$('receiptProfileList');if(!box||!sum)return;
+  renderGeneralMemoDateSelect();
   // 발급요청 완료 등으로 원장이 다시 그려져도 사용자가 열어 둔 날짜 그룹을 그대로 유지한다.
   const _existingIssueDays=[...box.querySelectorAll('details.generalIssueDay[data-issue-day]')];
   if(_existingIssueDays.length){
@@ -580,6 +626,8 @@ async function importHometaxResult(file){
     }
     hometaxLastImportStats={matched,autoCancelled,alreadyProcessed,sourceFile:file.name||'',dates:[...importDates].filter(Boolean).sort()};
     await loadGeneralLedgerData();applyAllSalesMemos();finishRender();renderHometaxManualMatchPanel();updateHometaxImportStatus();
+    // 새로 불러온 홈택스 파일의 처리일이 생기면 드롭다운을 ‘이번 불러오기’로 바로 맞춰 준다.
+    renderGeneralMemoDateSelect('__last_import__');
     const dupCount=hometaxPendingIssueMatches.filter(x=>x.kind==='duplicate').length,outsideCount=hometaxPendingIssueMatches.filter(x=>x.kind==='unmatched').length;
     await safeLogActivity('현금영수증','홈택스 발급결과 불러오기',`자동대조 ${matched}건${alreadyProcessed?` · 기존확정 ${alreadyProcessed}건`:''} · 취소완료 ${autoCancelled}건${dupCount?` · 중복확인 ${dupCount}건`:''}${outsideCount?` · 후보없음 ${outsideCount}건`:''}`,file.name||'');
   }catch(e){$('hometaxImportStatus').textContent='오류: '+(e.message||e);hometaxPendingIssueMatches=[];renderHometaxManualMatchPanel();}

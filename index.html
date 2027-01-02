@@ -546,7 +546,8 @@
       </div>
       <div class="moduleToolbar">
         <button id="downloadGeneralReceiptBtn" class="btn" type="button">일반- 현금영수증 발급 엑셀 다운로드</button>
-        <button id="downloadGeneralMemoBtn" class="btn light" type="button">적요 반영목록 엑셀 (이번 불러오기)</button>
+        <select id="generalMemoDateSelect" class="btn light" aria-label="적요 반영목록 날짜 선택" title="적요 반영목록 엑셀을 내려받을 처리일(발급일·취소일)을 고르세요" style="min-width:190px;max-width:100%;height:40px;padding:0 14px;font-size:14px;font-weight:700"></select>
+        <button id="downloadGeneralMemoBtn" class="btn light" type="button">적요 반영목록 엑셀 다운로드</button>
         <label class="filePickLabel">홈택스 발급결과 엑셀 불러오기<input id="hometaxResultFile" type="file" accept=".xlsx,.xls"></label>
         <span id="hometaxImportStatus" class="small"></span>
       </div>
