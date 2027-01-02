@@ -105,6 +105,22 @@ window.revertGeneralRequest=async function(id){
     await safeLogActivity('현금영수증','요청표시 취소',`${a.cust||''} · ${Number(a.amount||0).toLocaleString()}원`,'발급/취소 요청완료 표시를 대기 상태로 되돌림');
   }catch(e){alert(e.message||e)}
 }
+// 취소완료(수기취소완료·홈택스 자동대조) 기록을 프로그램 안에서만 ‘취소 확인’(pending)으로 되돌린다.
+// 홈택스/국세청의 실제 취소 내역은 건드리지 않으며, 이월잔액(opening) 문서도 수정하지 않는다.
+window.revertCompletedGeneralCancel=async function(id){
+  try{
+    const a=(generalActions||[]).find(x=>x.id===id&&x.type==='cancel'&&x.status==='cancelled');
+    if(!a)return;
+    const cust=a.cust||'',amount=Math.abs(Number(a.amount||0)),restoredShortfall=Math.max(0,Number(a.manualResolvedShortfall??a.shortfall??0)||0),targetCount=(a.targets||[]).length;
+    const doneLabel=[String(a.cancelDate||''),a.manualCancel?'수기취소완료':'홈택스 자동대조',a.cancelApprovalNo?`취소승인 ${a.cancelApprovalNo}`:''].filter(Boolean).join(' / ');
+    const memo=a.cancelDate?`${a.cancelDate}/자진발급취소`:'-';
+    const confirmText=`${cust} · ${amount.toLocaleString('ko-KR')}원 취소완료 기록을 되돌릴까요?\n\n[되돌릴 기록] ${doneLabel||'-'}\n· 이 프로그램 안의 기록만 ‘취소 확인’ 상태로 되돌립니다. 적요(${memo})와 취소일·취소승인번호·수기취소완료 표시를 지웁니다.\n· 홈택스는 아무것도 바꾸지 않습니다. 홈택스에서 취소한 내역은 그대로 남습니다.\n· 취소할 과거 발행건 ${targetCount}건은 그대로 두고${restoredShortfall>0?`, 부족 금액 ${restoredShortfall.toLocaleString('ko-KR')}원을 다시 복원합니다.`:' 부족 금액은 없습니다.'}`;
+    if(!confirm(confirmText))return;
+    await userCol('generalReceiptActions').doc(id).set({status:'pending',shortfall:restoredShortfall,cancelDate:firebase.firestore.FieldValue.delete(),cancelApprovalNo:firebase.firestore.FieldValue.delete(),manualCancel:firebase.firestore.FieldValue.delete(),manualResolvedShortfall:firebase.firestore.FieldValue.delete(),autoCancelledFromHometax:firebase.firestore.FieldValue.delete(),cancelImportMatches:firebase.firestore.FieldValue.delete(),requestDate:firebase.firestore.FieldValue.delete(),requestedAtMs:firebase.firestore.FieldValue.delete(),updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});
+    await loadGeneralLedgerData();applyAllSalesMemos();finishRender();
+    await safeLogActivity('현금영수증','취소완료 되돌리기',`${cust} · ${amount.toLocaleString('ko-KR')}원`,`${doneLabel||'-'} 기록을 취소 확인(대기)으로 되돌림 · 프로그램 기록만 변경(홈택스 변경 없음)${restoredShortfall>0?` · 부족금액 ${restoredShortfall.toLocaleString('ko-KR')}원 복원`:''}`);
+  }catch(e){alert(e.message||e)}
+}
 window.completeGeneralIssue=async function(id){try{const a=generalActions.find(x=>x.id===id),date=dateInputToYmd($('gIssueDate_'+safeDomId(id))?.value),approvalNo=norm($('gApproval_'+safeDomId(id))?.value);if(!a||!date||!approvalNo)throw new Error('실제 발급일과 승인번호를 입력해 주세요.');const info=issueInfoForAction(a);await userCol('generalReceiptActions').doc(id).set({status:'issued',issueDate:date,approvalNo,issueMethod:info.issueMethod,issueNumber:info.issueNumber,updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true});await markOpeningProcessedForAction(a);await loadGeneralLedgerData();applyAllSalesMemos();finishRender();await safeLogActivity('현금영수증','발급완료',`${a.cust||''} · ${Number(a.amount||0).toLocaleString()}원`,`발급일 ${ymdToInput(date)} · 승인 ${approvalNo}`)}catch(e){alert(e.message||e)}}
 window.completeGeneralCancel=async function(id){
   try{
@@ -410,7 +426,7 @@ function renderGeneralLedger(){
     const carryLabel=targets.length?'전체 반품잔액 이월':'반품잔액 이월';
     const carryBtn=a.status==='pending'?`<button class="btn light" onclick="carryGeneralReturn('${a.id}')">${carryLabel}</button>`:'';
     // 처리 칸에는 ‘취소할 과거 발행건’ 안내를 다시 넣지 않는다(6번째 칸에 이미 표시). 버튼과 짧은 안내만 둔다.
-    const action=a.status==='cancelled'?`${esc(a.cancelDate||'')} ${a.manualCancel?'/ 수기취소완료':'/ 홈택스 자동대조'}${a.cancelApprovalNo?' / 취소승인 '+esc(a.cancelApprovalNo):''}<br><b>${esc(memo)}</b>`
+    const action=a.status==='cancelled'?`${esc(a.cancelDate||'')} ${a.manualCancel?'/ 수기취소완료':'/ 홈택스 자동대조'}${a.cancelApprovalNo?' / 취소승인 '+esc(a.cancelApprovalNo):''}<br><b>${esc(memo)}</b><div class="ledgerAction"><button class="btn light" title="프로그램 안의 기록만 취소 확인 상태로 되돌리기 (홈택스는 바뀌지 않음)" onclick="revertCompletedGeneralCancel('${a.id}')">취소완료 되돌리기</button></div>`
       :a.status==='cancel_requested'?`<div class="small cancelHint"><b>${esc(a.requestDate?formatDisplayDate(a.requestDate):'-')} 홈택스 취소요청 완료</b><br>익일 결과 엑셀 자동대조 대기</div><div class="ledgerAction"><input id="gCancelDate_${safeDomId(a.id)}" type="date" title="실제 취소일"><input id="gCancelApproval_${safeDomId(a.id)}" placeholder="취소 승인번호(선택)"><button class="btn light" onclick="completeManualGeneralCancel('${a.id}')">수기 결과확정</button><button class="btn light" onclick="revertGeneralRequest('${a.id}')">요청표시 취소</button></div>`
       :`<div class="ledgerAction">${carryBtn}<button class="btn light" onclick="requestGeneralCancel('${a.id}')">오늘 취소요청 완료</button><button class="btn light" onclick="undoGeneralAction('${a.id}')">대상취소</button></div><div class="small cancelHint">홈택스 취소는 ‘오늘 취소요청 완료’, 반품금액 전액 상계는 ‘${carryLabel}’.</div>`;
     return `<tr><td>${st}</td><td>${esc(saleDate?formatDisplayDate(saleDate):'-')}</td><td>${esc(a.cust||'')}${a.custCode?`<br><span class="small">코드 ${esc(a.custCode)}</span>`:''}</td><td>${saleNo?`No.${Number(saleNo)}`:'-'}</td><td class="amount"><b>-${Number(a.amount||0).toLocaleString()}원</b></td><td>${a.status==='cancelled'?(targets.length?targetHtml:'수기 확인 완료'):missing}</td><td>${action}</td></tr>`;
